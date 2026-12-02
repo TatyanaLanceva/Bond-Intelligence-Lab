@@ -1,0 +1,48 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+*.egg-info/
+build/
+dist/
+
+# Private configuration and secrets
+.env
+.env.*
+!.env.example
+*.local.yaml
+*.local.yml
+*.local.json
+*.pem
+*.key
+secrets/
+private/
+
+# Financial and market data
+data/
+var/
+reports/
+logs/
+*.csv
+*.xlsx
+*.xls
+*.parquet
+*.duckdb
+*.duckdb.wal
+*.db
+*.sqlite*
+
+# ML artifacts
+models/
+*.pkl
+*.joblib
+
+# IDE and operating system
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
