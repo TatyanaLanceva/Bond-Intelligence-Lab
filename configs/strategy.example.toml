@@ -1,0 +1,25 @@
+# strategy.example.toml - Demonstrative investment strategy configuration
+# This file contains purely fictitious parameters and must not be used with real data.
+
+[strategy]
+name = "demo_bond_strategy"
+description = "Demonstrative bond investment strategy for Bond Intelligence Lab"
+
+[cash_management]
+currency = "USD"
+settlement_days = 2
+minimum_position_size = 1000  # nominal value in USD
+
+[coupon_analysis]
+day_count_convention = "30/360"
+accrued_interest_method = "simple"
+
+[risk_limits]
+max_position_percentage = 0.25  # 25% of portfolio per issuer
+max_duration_years = 10
+max_credit_spread_basis_points = 500
+
+[monitoring]
+enable_price_tracking = true
+enable_coupon_schedule_tracking = true
+report_frequency = "weekly"

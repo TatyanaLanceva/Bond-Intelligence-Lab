@@ -92,6 +92,8 @@ Early-stage development.
 
 The platform is intended for research and decision support. Automated trade execution is outside the current project scope.
 
+**Sprint 01.3 Complete:** Quality gate passed. 9 automated tests implemented. Ruff and Pytest configured. Editable install verified.
+
 ## Disclaimer
 
 This project is intended for educational and analytical purposes. It does not constitute investment advice or guarantee investment performance.
