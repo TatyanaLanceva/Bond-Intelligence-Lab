@@ -19,7 +19,15 @@ Conventions
 from __future__ import annotations
 
 from datetime import date
-from decimal import Decimal, InvalidOperation, localcontext
+from decimal import (
+    ROUND_HALF_EVEN,
+    Context,
+    Decimal,
+    DivisionByZero,
+    InvalidOperation,
+    Overflow,
+    localcontext,
+)
 
 from .cashflows import CashFlow
 
@@ -33,13 +41,30 @@ __all__ = [
 ]
 
 
+def _calculation_context(precision: int = 28) -> Context:
+    """Return a fresh context independent of the caller and DefaultContext."""
+    return Context(
+        prec=precision,
+        rounding=ROUND_HALF_EVEN,
+        Emin=-999999,
+        Emax=999999,
+        capitals=1,
+        clamp=0,
+        flags=[],
+        traps=[InvalidOperation, DivisionByZero, Overflow],
+    )
+
+
 def _to_decimal(value, name: str) -> Decimal:
-    """Convert *value* to Decimal, rejecting float and non-finite values."""
+    """Convert *value* to Decimal, rejecting bool, float and non-finite values."""
+    if isinstance(value, bool):
+        raise TypeError(f"{name} must not be bool")
     if isinstance(value, Decimal):
         dec = value
     elif isinstance(value, (int, str)):
         try:
-            dec = Decimal(str(value))
+            with localcontext(_calculation_context()):
+                dec = Decimal(str(value))
         except (InvalidOperation, ValueError) as exc:
             raise ValueError(f"{name} must be a valid decimal, got {value!r}") from exc
     elif isinstance(value, float):
@@ -110,8 +135,7 @@ def discount_factor(rate: Decimal, periods: int) -> Decimal:
     periods = _check_periods(periods, "periods")
     _check_rate(rate, "rate")
 
-    with localcontext() as ctx:
-        ctx.prec = 28
+    with localcontext(_calculation_context()):
         factor = (Decimal("1") + rate) ** periods
         if factor == Decimal("0"):
             raise ValueError("discount factor is undefined (division by zero)")
@@ -164,8 +188,7 @@ def present_value(amount: Decimal, rate: Decimal, periods: int) -> Decimal:
     _check_rate(rate, "rate")
 
     df = discount_factor(rate, periods)
-    with localcontext() as ctx:
-        ctx.prec = 28
+    with localcontext(_calculation_context()):
         pv = amount * df
         if not pv.is_finite():
             raise ValueError("present value is non-finite")
@@ -214,8 +237,7 @@ def future_value(amount: Decimal, rate: Decimal, periods: int) -> Decimal:
     periods = _check_periods(periods, "periods")
     _check_rate(rate, "rate")
 
-    with localcontext() as ctx:
-        ctx.prec = 28
+    with localcontext(_calculation_context()):
         factor = (Decimal("1") + rate) ** periods
         fv = amount * factor
         if not fv.is_finite():
@@ -269,8 +291,7 @@ def npv(rate: Decimal, amounts: list[Decimal]) -> Decimal:
     if not isinstance(amounts, list) or len(amounts) == 0:
         raise ValueError("amounts must be a non-empty list")
 
-    with localcontext() as ctx:
-        ctx.prec = 28
+    with localcontext(_calculation_context()):
         total = Decimal("0")
         for i, amount in enumerate(amounts, start=1):
             amount_dec = _to_decimal(amount, f"amounts[{i - 1}]")
@@ -329,8 +350,7 @@ def xnpv(rate: Decimal, cashflows: list[CashFlow]) -> Decimal:
 
     base_date = min(cf.date for cf in cashflows)
 
-    with localcontext() as ctx:
-        ctx.prec = 28
+    with localcontext(_calculation_context()):
         total = Decimal("0")
         for cf in cashflows:
             days = (cf.date - base_date).days
@@ -408,7 +428,9 @@ def xirr(
     cashflows : list[CashFlow]
         Dated cash flows forming an unambiguous investment scenario.
     tolerance : Decimal
-        Convergence tolerance for the XNPV residual (default 1e-12).
+        Absolute tolerance for both the rate bracket width and the
+        dimensionless normalized XNPV residual (default 1e-12).
+        An exact zero at a trial rate also terminates the search.
     max_iterations : int
         Maximum number of bisection iterations (default 100).
 
@@ -424,7 +446,9 @@ def xirr(
     ValueError
         If the sequence is not an unambiguous investment, no rate > -1
         produces a sign change, or convergence is not achieved within
-        ``max_iterations`` iterations.
+        ``max_iterations`` iterations. Search is bounded by the rates
+        -1 + 1e-24 and 1e12; a root outside these bounds is unsupported.
+        XIRR arithmetic uses 50 significant digits.
     """
     if not isinstance(cashflows, list) or len(cashflows) == 0:
         raise ValueError("cashflows must be a non-empty list")
@@ -433,94 +457,83 @@ def xirr(
         if not isinstance(cf, CashFlow):
             raise TypeError(f"cashflows[{i}] must be CashFlow, got {type(cf).__name__}")
 
-    combined = _combine_same_date_flows(cashflows)
-    _check_unambiguous_investment(combined)
+    with localcontext(_calculation_context(50)):
+        combined = _combine_same_date_flows(cashflows)
+        _check_unambiguous_investment(combined)
 
-    tolerance = _to_decimal(tolerance, "tolerance")
-    if tolerance <= Decimal("0"):
-        raise ValueError("tolerance must be positive")
+        tolerance = _to_decimal(tolerance, "tolerance")
+        if tolerance <= Decimal("0"):
+            raise ValueError("tolerance must be positive")
+        max_iterations = _check_periods(max_iterations, "max_iterations")
+        if max_iterations < 1:
+            raise ValueError("max_iterations must be at least 1")
 
-    max_iterations = _check_periods(max_iterations, "max_iterations")
-    if max_iterations < 1:
-        raise ValueError("max_iterations must be at least 1")
+        scale = max(abs(amount) for _, amount in combined)
+        if scale <= Decimal("0"):
+            raise ValueError("cash flow normalization requires a positive scale")
+        base_date = combined[0][0]
+        normalized = [
+            (Decimal((d - base_date).days) / Decimal("365"), amount / scale)
+            for d, amount in combined
+            if amount != Decimal("0")
+        ]
+        zero = Decimal("0")
+        one = Decimal("1")
+        two = Decimal("2")
+        ten = Decimal("10")
 
-    base_date = combined[0][0]
-
-    def _xnpv_at(rate: Decimal) -> Decimal:
-        with localcontext() as ctx:
-            ctx.prec = 28
-            total = Decimal("0")
-            for d, amount in combined:
-                days = (d - base_date).days
-                t = Decimal(days) / Decimal("365")
-                total += amount / ((Decimal("1") + rate) ** t)
-            return total
-
-    # --- Find lower bound near -1 where XNPV > 0 ---
-    # As rate -> -1+, discount factors for t > 0 blow up to +inf.
-    # With negative first flow at t=0 and positive later flows,
-    # XNPV -> +inf as rate -> -1+.
-    lo = Decimal("-1") + Decimal("1e-6")
-    f_lo = _xnpv_at(lo)
-    expansion = Decimal("1")
-    while f_lo < Decimal("0") and expansion < Decimal("1e6"):
-        lo = Decimal("-1") + Decimal("1e-6") * expansion
-        try:
-            f_lo = _xnpv_at(lo)
-        except (InvalidOperation, ZeroDivisionError):
-            expansion *= Decimal("10")
-            continue
-        expansion *= Decimal("10")
-
-    if f_lo <= Decimal("0"):
-        raise ValueError(
-            "no sign change found: XNPV does not become positive near rate = -1"
-        )
-
-    # --- Find upper bound where XNPV < 0 ---
-    # At rate = 0, XNPV = sum of all flows.
-    hi = Decimal("0")
-    f_hi = _xnpv_at(hi)
-
-    if f_hi == Decimal("0"):
-        return Decimal("0")
-
-    if f_hi < Decimal("0"):
-        # XNPV already negative at rate=0; root is between lo (-1+) and hi (0)
-        # f_lo > 0, f_hi < 0 — sign change confirmed
-        pass
-    else:
-        # f_hi > 0: increase rate until XNPV becomes negative
-        expansion = Decimal("1")
-        while f_hi > Decimal("0") and expansion < Decimal("1e6"):
-            hi = Decimal("1") * expansion
-            try:
-                f_hi = _xnpv_at(hi)
-            except (InvalidOperation, ZeroDivisionError):
-                expansion *= Decimal("10")
-                continue
-            expansion *= Decimal("10")
-
-        if f_hi >= Decimal("0"):
-            raise ValueError(
-                "no sign change found: XNPV does not become negative at higher rates"
+        def _xnpv_at(rate: Decimal) -> Decimal:
+            # This residual is dimensionless. Public xnpv stays monetary.
+            return sum(
+                (amount / (one + rate) ** t for t, amount in normalized),
+                zero,
             )
 
-    # --- Bisection: f_lo > 0, f_hi < 0 ---
-    for _iteration in range(max_iterations):
-        mid = (lo + hi) / Decimal("2")
-        f_mid = _xnpv_at(mid)
+        # For the supported flow pattern, XNPV is strictly decreasing.
+        # Start at zero, expand only in the direction of the root.
+        f_zero = _xnpv_at(zero)
+        if f_zero == zero:
+            return zero
 
-        if abs(f_mid) < tolerance:
-            return +mid
-
-        # Convergence by interval width
-        if hi - lo < Decimal("1e-18"):
-            return +(lo + hi) / Decimal("2")
-
-        if f_mid > Decimal("0"):
-            lo = mid
+        if f_zero > zero:
+            lo = zero
+            hi = one
+            while True:
+                f_hi = _xnpv_at(hi)
+                if f_hi == zero:
+                    return hi
+                if f_hi < zero:
+                    break
+                if hi >= Decimal("1e12"):
+                    raise ValueError("XIRR root exceeds the upper search bound")
+                hi *= ten
         else:
-            hi = mid
+            hi = zero
+            distance = Decimal("0.1")
+            while True:
+                lo = -one + distance
+                f_lo = _xnpv_at(lo)
+                if f_lo == zero:
+                    return lo
+                if f_lo > zero:
+                    break
+                if distance <= Decimal("1e-24"):
+                    raise ValueError("XIRR root is below the lower search bound")
+                distance /= ten
 
-    raise ValueError(f"XIRR did not converge within {max_iterations} iterations")
+        # The interval brackets a unique root: f(lo) > 0 > f(hi).
+        for _iteration in range(max_iterations):
+            mid = (lo + hi) / two
+            f_mid = _xnpv_at(mid)
+            if f_mid == zero:
+                return mid
+            if hi - lo <= tolerance and abs(f_mid) <= tolerance:
+                return mid
+            if mid == lo or mid == hi:
+                raise ValueError("XIRR precision exhausted before convergence")
+            if f_mid > zero:
+                lo = mid
+            else:
+                hi = mid
+
+        raise ValueError(f"XIRR did not converge within {max_iterations} iterations")

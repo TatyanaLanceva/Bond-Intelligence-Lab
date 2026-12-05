@@ -251,13 +251,27 @@ class TestXirr:
         expected = Decimal("0.15")
         assert abs(result - expected) < Decimal("1e-10")
 
-    def test_364_days(self):
-        """XIRR за 364 дня (период без високосного года)."""
+    def test_360_days(self):
+        """XIRR for 360-day period (no leap year, 2023-01-01 to 2023-12-27)."""
         cfs = [
             CashFlow(date(2023, 1, 1), Decimal("-1000")),
             CashFlow(date(2023, 12, 27), Decimal("1150")),
         ]
         result = xirr(cfs)
+        # Actual/365 Fixed: 360 дней от 2023-01-01 до 2023-12-27
+        expected = (Decimal("1150") / Decimal("1000")) ** (
+            Decimal("365") / Decimal("360")
+        ) - Decimal("1")
+        assert abs(result - expected) < Decimal("1e-10")
+
+    def test_364_days(self):
+        """XIRR for 364-day period (2023-01-01 to 2023-12-31)."""
+        cfs = [
+            CashFlow(date(2023, 1, 1), Decimal("-1000")),
+            CashFlow(date(2023, 12, 31), Decimal("1150")),
+        ]
+        result = xirr(cfs)
+        # Actual/365 Fixed: 364 дня от 2023-01-01 до 2023-12-31
         expected = (Decimal("1150") / Decimal("1000")) ** (
             Decimal("365") / Decimal("364")
         ) - Decimal("1")
@@ -379,3 +393,73 @@ class TestXirr:
         ]
         with pytest.raises(ValueError):
             xirr(cfs, max_iterations=0)
+
+    def test_xirr_negative_two_thousand_p2000(self):
+        """XIRR: -1000 и +2000 через 365 дней = 100%."""
+        cfs = [
+            CashFlow(date(2023, 1, 1), Decimal("-1000")),
+            CashFlow(date(2024, 1, 1), Decimal("2000")),
+        ]
+        result = xirr(cfs)
+        expected = Decimal("1")
+        assert abs(result - expected) < Decimal("1e-10")
+
+    def test_xirr_negative_eleven_thousand_p11000(self):
+        """XIRR: -1000 и +11000 через 365 дней = 1000%."""
+        cfs = [
+            CashFlow(date(2023, 1, 1), Decimal("-1000")),
+            CashFlow(date(2024, 1, 1), Decimal("11000")),
+        ]
+        result = xirr(cfs)
+        expected = Decimal("10")
+        assert abs(result - expected) < Decimal("1e-10")
+
+    def test_xirr_negative_zero_point_zero_zero01(self):
+        """XIRR: -1000 и +0.0001 через 365 дней ≈ -1."""
+        cfs = [
+            CashFlow(date(2023, 1, 1), Decimal("-1000")),
+            CashFlow(date(2024, 1, 1), Decimal("0.0001")),
+        ]
+        result = xirr(cfs)
+        expected = Decimal("-0.9999999")
+        assert abs(result - expected) < Decimal("1e-6")
+
+    def test_xirr_scale_invariance_mandatory(self):
+        """XIRR scale invariance: -1000 и +1150 через 365 дней = 15%."""
+        cfs = [
+            CashFlow(date(2023, 1, 1), Decimal("-1000")),
+            CashFlow(date(2024, 1, 1), Decimal("1150")),
+        ]
+        result = xirr(cfs)
+        expected = Decimal("0.15")
+        assert abs(result - expected) < Decimal("1e-10")
+
+    def test_xirr_scale_invariance_negative(self):
+        """XIRR scale invariance: -1 и +1.15 через 365 дней = 15%."""
+        cfs = [
+            CashFlow(date(2023, 1, 1), Decimal("-1")),
+            CashFlow(date(2024, 1, 1), Decimal("1.15")),
+        ]
+        result = xirr(cfs)
+        expected = Decimal("0.15")
+        assert abs(result - expected) < Decimal("1e-10")
+
+    def test_xirr_scale_invariance_tiny(self):
+        """XIRR scale invariance: -1e-20 и +1.15e-20 через 365 дней = 15%."""
+        cfs = [
+            CashFlow(date(2023, 1, 1), Decimal("-1e-20")),
+            CashFlow(date(2024, 1, 1), Decimal("1.15e-20")),
+        ]
+        result = xirr(cfs)
+        expected = Decimal("0.15")
+        assert abs(result - expected) < Decimal("1e-10")
+
+    def test_xirr_scale_invariance_huge(self):
+        """XIRR scale invariance: -1e20 и +1.15e20 через 365 дней = 15%."""
+        cfs = [
+            CashFlow(date(2023, 1, 1), Decimal("-1e20")),
+            CashFlow(date(2024, 1, 1), Decimal("1.15e20")),
+        ]
+        result = xirr(cfs)
+        expected = Decimal("0.15")
+        assert abs(result - expected) < Decimal("1e-10")

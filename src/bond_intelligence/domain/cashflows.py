@@ -7,7 +7,7 @@ Independent from databases, file storage, and external APIs (ADR-001).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 
@@ -36,7 +36,7 @@ class CashFlow:
     amount: Decimal
 
     def __post_init__(self) -> None:
-        if not isinstance(self.date, date):
+        if not isinstance(self.date, date) or isinstance(self.date, datetime):
             raise TypeError(
                 f"date must be datetime.date, got {type(self.date).__name__}"
             )
