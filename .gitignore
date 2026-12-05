@@ -41,6 +41,11 @@ models/
 *.pkl
 *.joblib
 
+# Temporary and backup files
+*.bak
+*.old
+*.tmp
+
 # IDE and operating system
 .vscode/
 .idea/

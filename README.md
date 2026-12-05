@@ -76,8 +76,8 @@ Personal investment policies, portfolio holdings, transaction records, credentia
 - [x] Python virtual environment
 - [x] GitHub repository
 - [x] Basic repository privacy safeguards
-- [ ] Project structure
-- [ ] Automated testing framework
+- [x] Project structure
+- [x] Automated testing framework
 - [ ] Data ingestion and validation
 - [ ] Fixed-income calculation engine
 - [ ] Portfolio analytics
