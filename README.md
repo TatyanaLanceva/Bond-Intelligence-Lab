@@ -88,11 +88,26 @@ Personal investment policies, portfolio holdings, transaction records, credentia
 
 ## Project Status
 
-Early-stage development.
+Sprint 01.3 Complete: Quality gate passed. 9 automated tests implemented. Ruff and Pytest configured. Editable install verified.
 
-The platform is intended for research and decision support. Automated trade execution is outside the current project scope.
+**Sprint 02.1 Complete:** Financial Mathematics module finalized. 210 automated tests passed. Ruff and Pytest configured. Editable install verified.
 
-**Sprint 01.3 Complete:** Quality gate passed. 9 automated tests implemented. Ruff and Pytest configured. Editable install verified.
+Implemented financial functions:
+- CashFlow: Cash flow modeling with dated transactions
+- DF: Discount factor calculation
+- PV: Present value calculation
+- FV: Future value calculation
+- NPV: Net present value
+- XNPV: Net present value with specific dates
+- XIRR: Internal rate of return with specific dates
+
+Calculation conventions:
+- Actual/365 Fixed day count basis
+- Decimal context independence: all calculations use Python's `Decimal` type for exact monetary arithmetic
+
+Known limitations:
+- Portfolio XIRR with repeated payments is not yet supported
+- Full fixed-income calculation engine not yet implemented
 
 ## Disclaimer
 
