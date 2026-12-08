@@ -115,9 +115,7 @@ def _decode(payload: str | bytes) -> dict[str, Any]:
     return result
 
 
-def _table(
-    document: dict[str, Any], name: str, required: tuple[str, ...]
-) -> IssTable:
+def _table(document: dict[str, Any], name: str, required: tuple[str, ...]) -> IssTable:
     block = document.get(name)
     if not isinstance(block, dict):
         raise InvalidTableError(f"Missing or malformed ISS block: {name!r}")
