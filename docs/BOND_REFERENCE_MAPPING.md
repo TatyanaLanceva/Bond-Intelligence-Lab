@@ -20,7 +20,8 @@ activity is inferred from SECID, dates or name. Inactive instruments are kept.
 Financial values must be JSON integers or finite Decimal, not bool, float or
 numeric strings. FACEVALUE is the applicable nominal under the synthetic
 contract. Coupon percent is converted to the domain annual fraction by exact
-Decimal exponent adjustment, independent of ambient precision. A populated
+Decimal exponent adjustment, independent of ambient precision. Invalid extreme exponents are rejected
+without modifying the caller's Decimal context or flags. A populated
 COUPONPERCENT, FACEUNIT or IS_ACTIVE requires its corresponding explicit
 caller confirmation. FACEUNIT must be a canonical currency code supplied by
 the synthetic source, not inferred from settlement currency. IS_ACTIVE accepts

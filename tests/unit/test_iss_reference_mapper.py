@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 from datetime import date, datetime, timezone
-from decimal import Decimal, localcontext
+from decimal import MIN_ETINY, Decimal, InvalidOperation, localcontext
 
 import pytest
 
@@ -185,3 +185,27 @@ def test_valid_isin_and_checksum(context):
 def test_bad_optional_text(context, field):
     with pytest.raises(TypeError, match=field):
         map_bond_instrument({"SECID": "T", field: 12}, context=context)
+
+
+@pytest.mark.parametrize("trap", [False, True])
+def test_extreme_coupon_does_not_mutate_decimal_context(context, trap):
+    context = replace(context, coupon_percent_confirmed=True)
+    value = Decimal((0, (1,), MIN_ETINY))
+    with localcontext() as ctx:
+        ctx.traps[InvalidOperation] = trap
+        ctx.clear_flags()
+        with pytest.raises(ValueError, match="COUPONPERCENT"):
+            map_bond_instrument(
+                {"SECID": "T", "COUPONPERCENT": value}, context=context
+            )
+        assert not ctx.flags[InvalidOperation]
+
+
+@pytest.mark.parametrize("value", [0, -1, Decimal("0.125")])
+def test_confirmed_coupon_percent_exact(context, value):
+    context = replace(context, coupon_percent_confirmed=True)
+    expected = Decimal(value) / Decimal(100)
+    result = map_bond_instrument(
+        {"SECID": "T", "COUPONPERCENT": value}, context=context
+    )
+    assert result.coupon_rate == expected

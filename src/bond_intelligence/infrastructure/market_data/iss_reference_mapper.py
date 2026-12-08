@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any
 
 from bond_intelligence.domain.bond_instrument import BondInstrument
@@ -88,7 +88,8 @@ def _coupon(row: Mapping[str, Any], context: ReferenceMappingContext) -> Decimal
     parts = value.as_tuple()
     try:
         # Exact division by 100 without ambient Decimal context rounding.
-        result = Decimal((parts.sign, parts.digits, parts.exponent - 2))
+        with localcontext():
+            result = Decimal((parts.sign, parts.digits, parts.exponent - 2))
     except (InvalidOperation, ValueError, OverflowError) as exc:
         raise ValueError("COUPONPERCENT cannot be represented exactly") from exc
     if not result.is_finite():
