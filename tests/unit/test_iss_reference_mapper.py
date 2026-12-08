@@ -159,9 +159,7 @@ def test_empty_invalid_and_duplicate_pages(context):
     with pytest.raises(ValueError, match="row 1: Duplicate"):
         map_bond_instruments(replace(table, rows=(row, row)), context=context)
     with pytest.raises(TypeError, match="row 1: SECID"):
-        map_bond_instruments(
-            replace(table, rows=(row, {"SECID": 1})), context=context
-        )
+        map_bond_instruments(replace(table, rows=(row, {"SECID": 1})), context=context)
 
 
 def test_dated_versions(context):
@@ -195,9 +193,7 @@ def test_extreme_coupon_does_not_mutate_decimal_context(context, trap):
         ctx.traps[InvalidOperation] = trap
         ctx.clear_flags()
         with pytest.raises(ValueError, match="COUPONPERCENT"):
-            map_bond_instrument(
-                {"SECID": "T", "COUPONPERCENT": value}, context=context
-            )
+            map_bond_instrument({"SECID": "T", "COUPONPERCENT": value}, context=context)
         assert not ctx.flags[InvalidOperation]
 
 
