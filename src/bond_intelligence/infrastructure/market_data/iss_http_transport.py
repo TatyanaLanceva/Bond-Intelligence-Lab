@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 import ssl
 from collections.abc import Callable
 from contextlib import closing
@@ -17,10 +18,24 @@ from .iss_collector import CollectionLimits
 
 _RETRY_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 _RETRY_ERRORS = (TimeoutError, ConnectionError, IncompleteRead)
+_ASCTIME_DATE = re.compile(
+    r"[A-Za-z]{3} [A-Za-z]{3} (?: [0-9]|[0-9]{2}) "
+    r"[0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}"
+)
 
 
 class HttpTransportError(ValueError):
     """An HTTPS page could not be fetched safely."""
+
+
+class _BoundedHttpResponse(HTTPResponse):
+    def _read_next_chunk_size(self) -> int:
+        size = super()._read_next_chunk_size()
+        # HTTPResponse.read1 can pass a negative chunk size to the underlying
+        # reader, treating it as a request to read without our byte limit.
+        if size < 0:
+            raise HTTPException("Invalid chunk size")
+        return size
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +81,9 @@ def _retry_after(raw: str | None) -> float | None:
         return float(digits or "0") if len(digits) <= 4 else math.inf
     try:
         date = parsedate_to_datetime(raw)
+        if date.tzinfo is None and _ASCTIME_DATE.fullmatch(raw):
+            # HTTP's obsolete asctime form represents UTC without a zone token.
+            date = date.replace(tzinfo=timezone.utc)
         if date.tzinfo is not None:
             return max(0.0, (date - datetime.now(timezone.utc)).total_seconds())
     except (ValueError, OverflowError):
@@ -79,10 +97,17 @@ def _read_body(response: HTTPResponse, limit: int) -> bytes:
     lengths = response.headers.get_all("Content-Length", [])
     if encodings and [value.strip().lower() for value in encodings] != ["identity"]:
         raise HttpTransportError("Unsupported HTTP content encoding")
-    if transfers and (
-        [value.strip().lower() for value in transfers] != ["chunked"] or lengths
-    ):
-        raise HttpTransportError("Unsupported HTTP transfer framing")
+    if transfers:
+        if (
+            lengths
+            or len(transfers) != 1
+            or transfers[0].strip(" \t").lower() != "chunked"
+        ):
+            raise HttpTransportError("Unsupported HTTP transfer framing")
+        if not response.chunked:
+            # CPython does not strip trailing HTTP whitespace from this header.
+            response.chunked = True
+            response.chunk_left = None
 
     expected = None
     if lengths:
@@ -170,6 +195,7 @@ class IssHttpTransport:
                         self._host, self._port, timeout=policy.timeout, context=context
                     )
                 ) as connection:
+                    connection.response_class = _BoundedHttpResponse
                     connection.request(
                         "GET",
                         target,

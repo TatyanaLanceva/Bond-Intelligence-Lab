@@ -25,9 +25,16 @@ PERMISSION = SourcePermission(ENDPOINT, "Synthetic test only")
 DEFAULT_POLICY = HttpPolicy()
 
 
+class TrackedFile(io.BytesIO):
+    def close(self):
+        if not self.closed:
+            self.closed_at = self.tell()
+        super().close()
+
+
 class ScriptedSocket:
     def __init__(self, raw):
-        self.file = io.BytesIO(raw)
+        self.file = TrackedFile(raw)
         self.sent = []
         self.closed = False
 
@@ -167,7 +174,15 @@ def test_invalid_http_policy(kwargs):
         HttpPolicy(**kwargs)
 
 
-def test_future_retry_after_date_is_respected(monkeypatch):
+@pytest.mark.parametrize(
+    "retry_after",
+    [
+        b"Tue, 01 Jan 2030 00:00:04 GMT",
+        b"Tuesday, 01-Jan-30 00:00:04 GMT",
+        b"Tue Jan  1 00:00:04 2030",
+    ],
+)
+def test_future_retry_after_date_is_respected(monkeypatch, retry_after):
     class Clock:
         @staticmethod
         def now(tz):
@@ -175,7 +190,7 @@ def test_future_retry_after_date_is_respected(monkeypatch):
 
     monkeypatch.setattr(iss_http_transport, "datetime", Clock)
     fetch, _, waits = transport(
-        wire(503, b"Retry-After: Tue, 01 Jan 2030 00:00:04 GMT\r\n"),
+        wire(503, b"Retry-After: " + retry_after + b"\r\n"),
         fixed(b"ok"),
     )
     assert fetch(0) == b"ok"
@@ -263,24 +278,9 @@ def test_certificate_error_is_terminal():
 )
 def test_body_limit_while_reading(raw, body_start, bytes_read):
     fetch, sockets, waits = transport(raw, policy=HttpPolicy(max_page_bytes=4))
-    positions = []
-
-    class TrackedFile(io.BytesIO):
-        def close(self):
-            if not self.closed:
-                positions.append(self.tell())
-            super().close()
-
-    def makefile(sock, mode):
-        sock.file.close()
-        sock.file = TrackedFile(raw)
-        return sock.file
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(ScriptedSocket, "makefile", makefile)
-        with pytest.raises(HttpTransportError, match="byte limit"):
-            fetch(0)
-    assert positions == [raw.index(body_start) + bytes_read]
+    with pytest.raises(HttpTransportError, match="byte limit"):
+        fetch(0)
+    assert sockets[0].file.closed_at == raw.index(body_start) + bytes_read
     assert waits == []
     assert sockets[0].closed
 
@@ -296,6 +296,28 @@ def test_body_limit_while_reading(raw, body_start, bytes_read):
 def test_exact_byte_limit_is_valid(raw):
     fetch, _, _ = transport(raw, policy=HttpPolicy(max_page_bytes=4))
     assert fetch(0) == b"abcd"
+
+
+def test_collector_accepts_chunked_transfer_encoding_with_trailing_whitespace():
+    first, second = page(0, "001"), page(1, "002")
+    chunked = wire(
+        headers=b"Transfer-Encoding: chunked \t\r\n",
+        body=f"{len(first):x}\r\n".encode() + first + b"\r\n0\r\n\r\n",
+    )
+    fetch, _, _ = transport(chunked, fixed(second))
+    assert collect_pages(fetch, key_columns=("SECID",)).payloads == (first, second)
+
+
+def test_negative_chunk_size_rejected_before_reading_chunk():
+    raw = wire(
+        headers=b"Transfer-Encoding: chunked\r\n", body=b"-1\r\nabcd\r\n0\r\n\r\n"
+    )
+    fetch, sockets, waits = transport(raw, policy=HttpPolicy(max_page_bytes=4))
+    with pytest.raises(HttpTransportError, match="Invalid HTTP response") as error:
+        fetch(0)
+    assert str(error.value.__cause__) == "Invalid chunk size"
+    assert sockets[0].file.closed_at == raw.index(b"abcd")
+    assert waits == []
 
 
 @pytest.mark.parametrize(
