@@ -20,8 +20,9 @@ or column order is rejected conservatively, even if a provider permits it.
 
 CollectionLimits defaults: 100 pages, 100,000 rows, 4 MiB per page, and 64 MiB
 total raw bytes. All limits must be positive integers. These are configurable
-local safety defaults, not exchange rate limits. Byte limits apply after the
-transport returns; a future HTTP implementation must enforce read-time limits.
+local safety defaults, not exchange rate limits. The collector checks byte
+limits after the transport returns. The separate
+[HTTPS adapter](ISS_HTTP_TRANSPORT.md) also enforces a per-page limit during reading.
 The total and minimum required page count are checked before further requests.
 
 Only after all checks pass does collect_pages return immutable CollectedPages
@@ -34,6 +35,6 @@ This in-memory operation does not roll back external transport side effects.
 
 Stable cursor values and unique keys cannot prove a consistent provider
 snapshot if records change during collection. Dataset snapshot guarantees,
-actual schemas, permissions, HTTP/TLS, timeout, rate limiting, retries, storage
-and cloud export remain separate tasks. Do not use live market data until
+actual schemas, source permissions, provider rate limits, storage and cloud
+export remain separate tasks. Do not use live market data until
 the relevant rights and source semantics are established.
