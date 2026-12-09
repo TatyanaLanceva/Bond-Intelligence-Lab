@@ -45,7 +45,7 @@ def test_complete_pages_preserve_bytes():
         0: payload(0, 5, 2, [["0001", 0], ["0002", None]]),
         2: payload(2, 5, 2, [["0003", 99], ["0004", 101]]),
         4: payload(4, 5, 2, [["0005", 100]]).replace(
-            b'100]]', b'100.1234567890123456789]]'
+            b"100]]", b"100.1234567890123456789]]"
         ),
     }
     result, calls = collect(pages)

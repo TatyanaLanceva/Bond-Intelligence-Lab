@@ -112,9 +112,11 @@ def collect_pages(
             expected_columns = page.table.columns
             if expected_total > limits.max_rows:
                 raise CollectionError("Total row limit exceeded")
-            if expected_size and (
-                expected_total + expected_size - 1
-            ) // expected_size > limits.max_pages:
+            if (
+                expected_size
+                and (expected_total + expected_size - 1) // expected_size
+                > limits.max_pages
+            ):
                 raise CollectionError("Required page count exceeds limit")
         if (
             cursor.total != expected_total
@@ -126,8 +128,7 @@ def collect_pages(
         for row in page.table.rows:
             key = tuple(row[k] for k in key_columns)
             if any(
-                not isinstance(v, str) or not v.strip() or v != v.strip()
-                for v in key
+                not isinstance(v, str) or not v.strip() or v != v.strip() for v in key
             ):
                 raise CollectionError(f"Invalid row key at offset {start}")
             if key in seen:
