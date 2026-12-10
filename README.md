@@ -100,6 +100,9 @@ and atomic local Silver storage are implemented. The MOEX ISS adapter supports
 an explicitly confirmed manual history and current-quote probe; public tests
 and CI remain offline.
 
+The local Bronze/Silver orchestration example is documented in
+[BOND_DATA_COLLECTOR.md](docs/BOND_DATA_COLLECTOR.md).
+
 **Sprint 03.1C Initial Slice:** A deterministic Gold activity projection is
 implemented for normalized Silver datasets. It reports observation and trading
 status counts without filling missing values, mixing units or assigning an
