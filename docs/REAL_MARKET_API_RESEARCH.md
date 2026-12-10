@@ -5,9 +5,10 @@
 ## Scope and evidence
 
 This note compares public documentation and source code of existing clients. No
-market-data endpoint was called and no live response was downloaded. The
-project remains synthetic-data-only until source permissions, current schema,
-retention and redistribution terms are separately confirmed.
+market-data endpoint was called while preparing this document. Public tests and
+CI remain synthetic; an explicitly confirmed local live probe is available for
+MOEX ISS, subject to current source permissions, schema, retention and
+redistribution terms.
 
 The official references recorded in the source registry remain the authority:
 
@@ -96,12 +97,14 @@ committed, logged or placed in a chat transcript.
 3. Reuse third-party projects as documentation and semantic references:
    endpoint shapes, bondization fields, cursor edge cases, Passport renewal
    ideas and MOEX HTML-200 failure handling.
-4. If a real source is authorized later, add a source profile that records the
-   exact endpoint, evidence of permission, subscription/APIKEY scope, delay,
-   allowed fields, retention and redistribution rules. Only then enable the
-   transport for that endpoint.
+4. For a real source, keep a source profile that records the exact endpoint,
+   evidence of permission, subscription/APIKEY scope, delay, allowed fields,
+   retention and redistribution rules. Enable the transport only through the
+   explicit local confirmation gate; never from CI or an untrusted input.
 5. Prefer an official subscribed MOEX product for a future real-time/complete
    dataset. Use broker APIs only in a separately isolated, credentialed adapter;
    they are not a replacement for the analytical source contract.
 
-No provider is approved by this research for live collection yet.
+This research does not itself approve a provider. The live gate records caller
+confirmation; it does not validate a contract, license, quota or redistribution
+right on the caller's behalf.
