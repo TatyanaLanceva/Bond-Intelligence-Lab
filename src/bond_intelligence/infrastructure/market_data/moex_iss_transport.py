@@ -145,7 +145,8 @@ class MoexIssTransport:
     """HTTPS transport restricted to ``iss.moex.com/iss``.
 
     The callable interface is ``fetch(start: int) -> bytes`` and matches the
-    existing ``collect_pages`` contract.  No request is made unless the
+    existing ``collect_pages`` contract.  ``fetch_current()`` supports a
+    non-paginated current-quote endpoint.  No request is made unless the
     supplied ``SourcePermission.endpoint`` exactly matches the endpoint.
     """
 
@@ -180,6 +181,11 @@ class MoexIssTransport:
         """Fetch one raw ISS page for a zero-based offset."""
 
         return self._transport(start)
+
+    def fetch_current(self) -> bytes:
+        """Fetch one raw non-paginated ISS response without ``start``."""
+
+        return self._transport.fetch_once()
 
 
 def _validate_endpoint(endpoint: str) -> None:

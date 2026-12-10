@@ -97,7 +97,8 @@ Sprint 01.3 Complete: Quality gate passed. 9 automated tests implemented. Ruff a
 **Sprint 03.1B Complete:** ISS parsing, guarded HTTPS transport, offline
 pagination, Bronze storage, Bronze-to-Silver mapping, Silver quality profiling
 and atomic local Silver storage are implemented. The MOEX ISS adapter supports
-an explicitly confirmed manual live probe; public tests and CI remain offline.
+an explicitly confirmed manual history and current-quote probe; public tests
+and CI remain offline.
 
 **Sprint 03.1C Initial Slice:** A deterministic Gold activity projection is
 implemented for normalized Silver datasets. It reports observation and trading

@@ -1,4 +1,4 @@
-"""Explicitly confirmed manual MOEX ISS history probe.
+"""Explicitly confirmed manual MOEX ISS history/current probe.
 
 This module provides an opt-in command-line entry point for a local, manually
 approved request. It never runs in tests or CI unless the caller explicitly
@@ -21,6 +21,9 @@ from bond_intelligence.infrastructure.market_data.iss_http_transport import (
     HttpPolicy,
     SourcePermission,
 )
+from bond_intelligence.infrastructure.market_data.moex_iss_quote import (
+    MoexIssCurrentQuoteService,
+)
 from bond_intelligence.infrastructure.market_data.moex_iss_transport import (
     MoexIssSourceProfile,
     MoexIssTransport,
@@ -42,14 +45,20 @@ def _positive_int(value: str) -> int:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Run one explicitly confirmed MOEX ISS history probe."
+        description="Run one explicitly confirmed MOEX ISS history/current probe."
     )
     parser.add_argument("--security", required=True, help="ISS security identifier")
     parser.add_argument("--engine", default="stock")
     parser.add_argument("--market", required=True, help="ISS market, e.g. shares/bonds")
     parser.add_argument("--board", required=True, help="ISS board, e.g. TQBR/TQOB")
-    parser.add_argument("--from-date", required=True, dest="from_date")
-    parser.add_argument("--till-date", required=True, dest="till_date")
+    parser.add_argument(
+        "--mode",
+        choices=("history", "current"),
+        default="history",
+        help="history uses dates/pagination; current fetches one quote response",
+    )
+    parser.add_argument("--from-date", dest="from_date")
+    parser.add_argument("--till-date", dest="till_date")
     parser.add_argument("--max-pages", type=_positive_int, default=1)
     parser.add_argument("--max-rows", type=_positive_int, default=10_000)
     parser.add_argument("--max-attempts", type=_positive_int, default=3)
@@ -89,43 +98,71 @@ def main(argv: Sequence[str] | None = None) -> int:
             "provide non-secret permission evidence via "
             f"--permission-evidence or ${_EVIDENCE_ENV}"
         )
+    if args.mode == "history" and (args.from_date is None or args.till_date is None):
+        parser.error("history mode requires --from-date and --till-date")
+    if args.mode == "current" and (
+        args.from_date is not None or args.till_date is not None
+    ):
+        parser.error("current mode does not accept --from-date or --till-date")
 
     profile = MoexIssSourceProfile(
         engine=args.engine,
         market=args.market,
         board=args.board,
     )
-    endpoint = profile.history_endpoint(
-        args.security,
-        from_date=args.from_date,
-        till_date=args.till_date,
-    )
+    if args.mode == "history":
+        endpoint = profile.history_endpoint(
+            args.security,
+            from_date=args.from_date,
+            till_date=args.till_date,
+        )
+    else:
+        endpoint = profile.current_endpoint(args.security)
     permission = SourcePermission(endpoint=endpoint, evidence=args.permission_evidence)
+    page_bytes = min(args.max_page_bytes, args.max_total_bytes)
     fetch = MoexIssTransport(
         endpoint,
         permission=permission,
         policy=HttpPolicy(
             max_attempts=args.max_attempts,
-            max_page_bytes=args.max_page_bytes,
+            max_page_bytes=page_bytes,
         ),
     )
-    pages = collect_pages(
-        fetch,
-        key_columns=("SECID", "BOARDID", "TRADEDATE"),
-        limits=CollectionLimits(
-            max_pages=args.max_pages,
+    if args.mode == "history":
+        pages = collect_pages(
+            fetch,
+            key_columns=("SECID", "BOARDID", "TRADEDATE"),
+            limits=CollectionLimits(
+                max_pages=args.max_pages,
+                max_rows=args.max_rows,
+                max_page_bytes=page_bytes,
+                max_total_bytes=args.max_total_bytes,
+            ),
+        )
+        summary = {
+            "mode": args.mode,
+            "pages": len(pages.payloads),
+            "rows": pages.row_count,
+            "total_bytes": pages.total_bytes,
+        }
+    else:
+        quote = MoexIssCurrentQuoteService(
+            fetch.fetch_current,
             max_rows=args.max_rows,
-            max_page_bytes=args.max_page_bytes,
-            max_total_bytes=args.max_total_bytes,
-        ),
-    )
+        ).fetch()
+        summary = {
+            "mode": args.mode,
+            "marketdata_rows": quote.marketdata_rows,
+            "securities_rows": (
+                len(quote.securities.rows) if quote.securities is not None else None
+            ),
+            "total_bytes": len(quote.raw),
+        }
     print(
         json.dumps(
             {
                 "endpoint": endpoint,
-                "pages": len(pages.payloads),
-                "rows": pages.row_count,
-                "total_bytes": pages.total_bytes,
+                **summary,
             },
             sort_keys=True,
         )

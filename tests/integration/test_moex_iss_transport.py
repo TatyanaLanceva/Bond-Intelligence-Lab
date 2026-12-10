@@ -13,6 +13,9 @@ from bond_intelligence.infrastructure.market_data.iss_http_transport import (
     HttpTransportError,
     SourcePermission,
 )
+from bond_intelligence.infrastructure.market_data.moex_iss_quote import (
+    MoexIssCurrentQuoteService,
+)
 from bond_intelligence.infrastructure.market_data.moex_iss_transport import (
     MoexIssSourceProfile,
     MoexIssTransport,
@@ -23,6 +26,8 @@ ENDPOINT = PROFILE.history_endpoint(
     "SYNTH", from_date="2026-01-01", till_date="2026-01-31"
 )
 PERMISSION = SourcePermission(ENDPOINT, "Synthetic test only")
+CURRENT_ENDPOINT = PROFILE.current_endpoint("SYNTH")
+CURRENT_PERMISSION = SourcePermission(CURRENT_ENDPOINT, "Synthetic test only")
 
 
 class ScriptedSocket:
@@ -61,13 +66,28 @@ def page():
     )
 
 
+def current_page():
+    return (
+        json.dumps(
+            {
+                "marketdata": {
+                    "columns": ["SECID", "BOARDID", "LAST"],
+                    "data": [["SYNTH", "TQBR", 101.25]],
+                }
+            },
+            separators=(",", ":"),
+        ).encode()
+        + b"\n"
+    )
+
+
 def fixed(body):
     return (
         f"HTTP/1.1 200 Synthetic\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body
     )
 
 
-def make_transport(*, permission=PERMISSION, raw=None):
+def make_transport(*, endpoint=ENDPOINT, permission=PERMISSION, raw=None):
     sockets = []
     body = page() if raw is None else raw
 
@@ -85,7 +105,7 @@ def make_transport(*, permission=PERMISSION, raw=None):
         return SyntheticConnection(host, port, timeout=timeout, context=context)
 
     fetch = MoexIssTransport(
-        ENDPOINT,
+        endpoint,
         permission=permission,
         connection_factory=connect,
     )
@@ -111,6 +131,26 @@ def test_moex_iss_transport_works_with_collect_pages_and_keeps_raw_bytes():
         b"securities/SYNTH.json?iss.meta=off&from=2026-01-01&"
         b"till=2026-01-31&start=0 HTTP/1.1\r\n"
     )
+
+
+def test_moex_iss_transport_fetches_current_response_without_start():
+    fetch, sockets = make_transport(
+        endpoint=CURRENT_ENDPOINT,
+        permission=CURRENT_PERMISSION,
+        raw=current_page(),
+    )
+
+    quote = MoexIssCurrentQuoteService(fetch.fetch_current).fetch()
+
+    assert quote.raw == current_page()
+    assert quote.marketdata_rows == 1
+    assert sockets[0].closed
+    (request,) = sockets[0].sent
+    assert request.startswith(
+        b"GET /iss/engines/stock/markets/shares/boards/TQBR/"
+        b"securities/SYNTH.json?iss.meta=off HTTP/1.1\r\n"
+    )
+    assert b"start=" not in request
 
 
 def test_permission_is_checked_before_connection_factory():

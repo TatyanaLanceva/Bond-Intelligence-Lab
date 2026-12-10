@@ -1,7 +1,10 @@
 """Tests for the explicit live-mode gate; no network call is made."""
 
+import json
+
 import pytest
 
+from bond_intelligence.interfaces import moex_iss_live
 from bond_intelligence.interfaces.moex_iss_live import main
 
 
@@ -44,3 +47,43 @@ def test_live_probe_requires_environment_confirmation(monkeypatch):
             ]
         )
     assert error.value.code == 2
+
+
+def test_current_probe_uses_injected_synthetic_transport(monkeypatch, capsys):
+    monkeypatch.setenv("MOEX_ISS_LIVE_CONFIRM", "I_UNDERSTAND_MOEX_LIVE_REQUESTS")
+
+    class SyntheticTransport:
+        def __init__(self, endpoint, *, permission, policy):
+            assert endpoint.endswith("securities/SYNTH.json?iss.meta=off")
+            assert permission.endpoint == endpoint
+            assert policy.max_page_bytes > 0
+
+        def fetch_current(self):
+            return (
+                b'{"marketdata":{"columns":["SECID","BOARDID","LAST"],'
+                b'"data":[["SYNTH","TQBR",101.25]]}}'
+            )
+
+    monkeypatch.setattr(moex_iss_live, "MoexIssTransport", SyntheticTransport)
+    assert (
+        main(
+            [
+                "--security",
+                "SYNTH",
+                "--market",
+                "shares",
+                "--board",
+                "TQBR",
+                "--mode",
+                "current",
+                "--confirm-live",
+                "--permission-evidence",
+                "synthetic test evidence",
+            ]
+        )
+        == 0
+    )
+
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["mode"] == "current"
+    assert summary["marketdata_rows"] == 1

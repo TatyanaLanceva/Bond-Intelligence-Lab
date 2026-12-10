@@ -129,6 +129,18 @@ def test_collector_retries_same_offset_and_preserves_original_bytes():
         assert b"Accept-Encoding: identity\r\n" in request
 
 
+def test_fetch_once_does_not_append_pagination_offset():
+    body = b'{"marketdata":{"columns":["SECID"],"data":[]}}'
+    fetch, sockets, waits = transport(fixed(body))
+
+    assert fetch.fetch_once() == body
+    assert waits == []
+    assert len(sockets) == 1 and sockets[0].closed
+    (request,) = sockets[0].sent
+    assert request.startswith(b"GET /synthetic?dataset=test&empty= HTTP/1.1\r\n")
+    assert b"start=" not in request
+
+
 @pytest.mark.parametrize(
     "permission", [None, SourcePermission(ENDPOINT + "&other=1", "Synthetic test")]
 )

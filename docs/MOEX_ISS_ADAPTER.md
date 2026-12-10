@@ -72,13 +72,28 @@ pages = collect_pages(
 Для текущей карточки котировки профиль также строит URL:
 
 ```python
+from bond_intelligence.infrastructure.market_data.moex_iss_quote import (
+    MoexIssCurrentQuoteService,
+)
+
 quote_url = profile.current_endpoint("SBER")
+current_fetch = MoexIssTransport(
+    quote_url,
+    permission=SourcePermission(
+        endpoint=quote_url,
+        evidence="<non-secret approved terms/ticket reference>",
+    ),
+)
+quote = MoexIssCurrentQuoteService(current_fetch.fetch_current).fetch()
+for row in quote.marketdata.rows:
+    print(row.get("SECID"), row.get("BOARDID"), row.get("LAST"))
 ```
 
-Текущий `MoexIssTransport` ориентирован на callable-контракт пагинации
-`fetch(start) -> bytes`; отдельный non-paginated current-quote service должен
-быть добавлен после проверки ответа и схемы этого endpoint. Не следует считать
-наличие URL доказательством доступности, лицензии или актуальности полей.
+`MoexIssCurrentQuoteService` выполняет один non-paginated запрос, сохраняет
+исходные bytes и проверяет компактный или extended блок `marketdata`. Блоки
+`securities` и `marketdata_yields` сохраняются, если источник их вернул. Сервис
+не назначает единицы цены, валюту, доходность или торговый сигнал; эти поля
+можно передавать в отдельный mapper только после проверки текущей схемы.
 
 ## Включение live-режима
 
@@ -91,6 +106,7 @@ MOEX_ISS_LIVE_CONFIRM=I_UNDERSTAND_MOEX_LIVE_REQUESTS \
 MOEX_ISS_PERMISSION_EVIDENCE='<non-secret approved terms/ticket reference>' \
 python -m bond_intelligence.interfaces.moex_iss_live \
   --confirm-live \
+  --mode history \
   --security SBER \
   --market shares \
   --board TQBR \
@@ -98,8 +114,23 @@ python -m bond_intelligence.interfaces.moex_iss_live \
   --till-date 2026-01-31
 ```
 
-Команда выводит только endpoint и счётчики страниц/строк/bytes; raw-ответы не
-записываются автоматически. Перед первым реальным запросом нужно отдельно
+Для одной текущей котировки используется тот же явный live-gate, но без дат:
+
+```bash
+PYTHONPATH=src \
+MOEX_ISS_LIVE_CONFIRM=I_UNDERSTAND_MOEX_LIVE_REQUESTS \
+MOEX_ISS_PERMISSION_EVIDENCE='<non-secret approved terms/ticket reference>' \
+python -m bond_intelligence.interfaces.moex_iss_live \
+  --confirm-live \
+  --mode current \
+  --security SBER \
+  --market shares \
+  --board TQBR
+```
+
+Команда выводит только endpoint и счётчики страниц/строк/bytes; значения
+current quote доступны через Python-сервис, а raw-ответы не записываются
+автоматически. Перед первым реальным запросом нужно отдельно
 зафиксировать:
 
 1. выбранный endpoint, рынок, доску и поля;

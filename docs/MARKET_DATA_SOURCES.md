@@ -77,8 +77,10 @@ Zero page size is accepted only for a terminal empty page. INDEX > TOTAL is
 rejected. These are conservative local integrity checks for full compact pages,
 not claims about every possible ISS response. Filtered/partial pages and extended
 JSON are unsupported. Missing optional cursor means unknown pagination, never
-confirmed EOF. Request-offset matching, changing totals, duplicate pages,
-limits on payload size, retries, and snapshot consistency are future client tasks.
+confirmed EOF. Request-offset matching, changing totals and duplicate pages are
+enforced by the collector where applicable. HTTP payload limits and retry policy
+are enforced by the provider adapter; provider snapshot consistency and source
+rights remain separate concerns.
 
 ## Domain mapping — deferred to Sprint 03.1B.2
 
