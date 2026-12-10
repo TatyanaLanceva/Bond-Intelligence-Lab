@@ -102,6 +102,12 @@ implemented for normalized Silver datasets. It reports observation and trading
 status counts without filling missing values, mixing units or assigning an
 investment score.
 
+**Sprint 03.1B.5 Offline bondization slice:** Synthetic `coupons`,
+`amortizations` and `offers` can be mapped into immutable schedule events with
+duplicate-page suppression, explicit `0000-00-00` offer-date handling and
+optional amortization-total checks. No provider calls or real market fixtures
+are included.
+
 Implemented financial functions:
 - CashFlow: Cash flow modeling with dated transactions
 - DF: Discount factor calculation
