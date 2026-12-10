@@ -102,6 +102,12 @@ implemented for normalized Silver datasets. It reports observation and trading
 status counts without filling missing values, mixing units or assigning an
 investment score.
 
+**Sprint 03.1B.4 Offline quote slice:** A board-aware synthetic ISS quote mapper
+and immutable `BondQuoteSnapshot` are implemented. They align
+`securities`/`marketdata`/`marketdata_yields` by `SECID` + `BOARDID`, preserve
+unknowns and explicit zeroes, and never enable network access. Real source
+permission, current provider schema and live collection remain unconfirmed.
+
 Implemented financial functions:
 - CashFlow: Cash flow modeling with dated transactions
 - DF: Discount factor calculation
