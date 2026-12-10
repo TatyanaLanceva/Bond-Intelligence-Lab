@@ -2,6 +2,7 @@
 # Independence from databases, file storage, and external APIs is enforced by design.
 
 from .bond_instrument import BondInstrument
+from .bond_quote import BondQuoteSnapshot, QuotePriceSource
 from .cashflows import CashFlow
 from .daily_market_session import (
     DailyMarketSession,
@@ -42,6 +43,8 @@ __all__ = [
     "xirr",
     "xnpv",
     "BondInstrument",
+    "BondQuoteSnapshot",
+    "QuotePriceSource",
     "DailyMarketSession",
     "SourceMetadata",
     "TradingStatus",
