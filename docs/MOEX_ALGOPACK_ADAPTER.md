@@ -35,7 +35,7 @@ from bond_intelligence.infrastructure.market_data.moex_algopack_transport import
 
 endpoint = (
     "https://apim.moex.com/iss/history/engines/stock/"
-    "markets/bonds/securities.json?iss.json=extended&iss.meta=off"
+    "markets/bonds/securities.json?iss.meta=off"
 )
 permission = SourcePermission(
     endpoint=endpoint,

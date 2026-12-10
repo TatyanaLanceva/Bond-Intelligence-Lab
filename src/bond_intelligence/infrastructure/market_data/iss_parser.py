@@ -1,4 +1,4 @@
-"""Strict offline parser for compact ISS JSON blocks.
+"""Strict offline parsers for compact and extended ISS JSON blocks.
 
 This module preserves source values, not domain semantics. It performs no I/O
 and grants no permission to obtain or use market data.
@@ -93,7 +93,7 @@ def _decode_decimal(value: str) -> Decimal:
     return result
 
 
-def _decode(payload: str | bytes) -> dict[str, Any]:
+def _decode_json(payload: str | bytes) -> Any:
     if not isinstance(payload, (str, bytes)):
         raise TypeError("Expected original JSON text or UTF-8 bytes, not decoded data")
     try:
@@ -110,8 +110,13 @@ def _decode(payload: str | bytes) -> dict[str, Any]:
         if isinstance(exc, InvalidJsonError):
             raise
         raise InvalidJsonError("Invalid JSON numeric input") from exc
+    return result
+
+
+def _decode(payload: str | bytes) -> dict[str, Any]:
+    result = _decode_json(payload)
     if not isinstance(result, dict):
-        raise InvalidJsonError("ISS response must be a JSON object")
+        raise InvalidJsonError("ISS compact response must be a JSON object")
     return result
 
 
@@ -199,3 +204,153 @@ def parse_iss_response(
     document = _decode(payload)
     table = _table(document, block, required_columns)
     return IssPage(table, _cursor(document, table, require_cursor))
+
+
+def _extended_blocks(document: list[Any]) -> dict[str, Any]:
+    if not document:
+        raise InvalidJsonError("ISS extended response must not be empty")
+    blocks: dict[str, Any] = {}
+    for index, item in enumerate(document):
+        if not isinstance(item, dict):
+            raise InvalidTableError(
+                f"ISS extended response item {index} must be an object"
+            )
+        for name, value in item.items():
+            if name.casefold() == "charsetinfo":
+                continue
+            if name in blocks:
+                raise InvalidTableError(f"Duplicate ISS extended block: {name!r}")
+            blocks[name] = value
+    return blocks
+
+
+def _extended_table(
+    blocks: dict[str, Any], name: str, required: tuple[str, ...]
+) -> IssTable:
+    if name not in blocks:
+        raise InvalidTableError(f"Missing ISS extended block: {name!r}")
+    value = blocks[name]
+    if not isinstance(value, list):
+        raise InvalidTableError(f"{name}: expected an extended array")
+
+    metadata: dict[str, Any] | None = None
+    rows_value: Any = value
+    if value and isinstance(value[0], dict) and "metadata" in value[0]:
+        if set(value[0]) != {"metadata"}:
+            raise InvalidTableError(f"{name}: malformed extended metadata")
+        metadata_value = value[0]["metadata"]
+        if not isinstance(metadata_value, dict):
+            raise InvalidTableError(f"{name}: metadata must be an object")
+        metadata = metadata_value
+        if len(value) != 2 or not isinstance(value[1], list):
+            raise InvalidTableError(f"{name}: malformed metadata-wrapped rows")
+        rows_value = value[1]
+
+    if not isinstance(rows_value, list) or not rows_value:
+        raise InvalidTableError(
+            f"{name}: extended format does not expose a nonempty row schema"
+        )
+    if any(not isinstance(row, dict) for row in rows_value):
+        raise InvalidTableError(f"{name}: extended rows must be objects")
+
+    first_row = rows_value[0]
+    columns = tuple(first_row)
+    if not columns or any(
+        not isinstance(column, str) or not column.strip() for column in columns
+    ):
+        raise InvalidTableError(f"{name}: invalid extended column name")
+    if len(set(columns)) != len(columns):
+        raise DuplicateColumnError(f"{name}: duplicate extended column name")
+    missing = [column for column in required if column not in columns]
+    if missing:
+        raise MissingColumnsError(f"{name}: missing columns {missing!r}")
+
+    rows: list[dict[str, Any]] = []
+    for index, row in enumerate(rows_value):
+        if tuple(row) != columns:
+            raise ColumnMismatchError(
+                f"{name}: extended row {index} has a different column set"
+            )
+        if any(isinstance(cell, (dict, list)) for cell in row.values()):
+            raise InvalidTableError(f"{name}: non-scalar cell in extended row {index}")
+        rows.append(dict(row))
+    return IssTable(name, columns, tuple(rows), metadata)
+
+
+def _extended_cursor(
+    blocks: dict[str, Any], table: IssTable, required: bool
+) -> IssCursor | None:
+    name = f"{table.name}.cursor"
+    if name not in blocks:
+        if required:
+            raise PaginationError(f"Missing required cursor: {name!r}")
+        return None
+    value = blocks[name]
+    if not isinstance(value, list):
+        raise PaginationError(f"Malformed extended cursor: {name!r}")
+
+    candidates: list[dict[str, Any]] = []
+
+    def visit(item: Any) -> None:
+        if isinstance(item, list):
+            for nested in item:
+                visit(nested)
+            return
+        if not isinstance(item, dict):
+            raise PaginationError(f"Malformed extended cursor: {name!r}")
+        if "metadata" in item and not {
+            "INDEX",
+            "TOTAL",
+            "PAGESIZE",
+        }.issubset(item):
+            if not isinstance(item["metadata"], dict):
+                raise PaginationError(f"Malformed extended cursor: {name!r}")
+            return
+        if not {"INDEX", "TOTAL", "PAGESIZE"}.issubset(item):
+            raise PaginationError(f"Malformed extended cursor: {name!r}")
+        candidates.append(item)
+
+    visit(value)
+    if len(candidates) != 1:
+        raise PaginationError(f"Extended cursor must contain exactly one row: {name!r}")
+    row = candidates[0]
+    index, total, page_size = (row[key] for key in ("INDEX", "TOTAL", "PAGESIZE"))
+    if any(type(cell) is not int or cell < 0 for cell in (index, total, page_size)):
+        raise PaginationError("Cursor values must be nonnegative JSON integers")
+    if index > total or (index < total and page_size == 0):
+        raise PaginationError("Invalid cursor bounds or zero nonterminal page size")
+    expected = min(page_size, total - index)
+    if len(table.rows) != expected:
+        raise PaginationError("Page length does not agree with cursor bounds")
+    return IssCursor(index, total, page_size)
+
+
+def parse_iss_extended_response(
+    payload: str | bytes,
+    *,
+    block: str = "history",
+    required_columns: tuple[str, ...] = (),
+    require_cursor: bool = False,
+) -> IssPage:
+    """Decode an ISS ``iss.json=extended`` response without financial coercion.
+
+    Extended ISS JSON represents the root as an array of named block objects
+    and infers columns from the first row.  A nonempty row set is therefore
+    required; callers that need a terminal empty page should request compact
+    ISS JSON instead.  The returned table has the same shape as the compact
+    parser and can be passed to the existing offline mappers.
+    """
+    if not isinstance(block, str) or not block.strip():
+        raise ValueError("block must be a nonempty string")
+    if not isinstance(required_columns, tuple) or any(
+        not isinstance(column, str) or not column.strip() for column in required_columns
+    ):
+        raise TypeError("required_columns must be a tuple of nonempty strings")
+    if type(require_cursor) is not bool:
+        raise TypeError("require_cursor must be bool")
+    document = _decode_json(payload)
+    if not isinstance(document, list):
+        raise InvalidJsonError("ISS extended response must be a JSON array")
+    blocks = _extended_blocks(document)
+    table = _extended_table(blocks, block, required_columns)
+    return IssPage(table, _extended_cursor(blocks, table, require_cursor))
