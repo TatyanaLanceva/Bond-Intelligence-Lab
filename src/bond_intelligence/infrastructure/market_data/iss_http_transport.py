@@ -140,6 +140,8 @@ class IssHttpTransport:
         *,
         permission: SourcePermission | None = None,
         policy: HttpPolicy = HttpPolicy(),
+        authorization: str | None = None,
+        tls_context_factory: Callable[[], ssl.SSLContext] = ssl.create_default_context,
         connection_factory: Callable[..., HTTPSConnection] = HTTPSConnection,
         wait: Callable[[float], None] = sleep,
     ) -> None:
@@ -164,6 +166,16 @@ class IssHttpTransport:
         query = parse_qsl(url.query, keep_blank_values=True, errors="strict")
         if any(key == "start" for key, _ in query):
             raise ValueError("Endpoint must not set start")
+        if authorization is not None and (
+            not isinstance(authorization, str)
+            or not authorization.isascii()
+            or not authorization.strip()
+            or authorization != authorization.strip()
+            or any(ord(char) < 0x20 or ord(char) == 0x7F for char in authorization)
+        ):
+            raise ValueError("authorization must be a canonical ASCII header value")
+        if not callable(tls_context_factory):
+            raise TypeError("tls_context_factory must be callable")
         self._endpoint = endpoint
         self._host = url.hostname
         self._port = url.port
@@ -171,6 +183,8 @@ class IssHttpTransport:
         self._query = query
         self._permission = permission
         self._policy = policy
+        self._authorization = authorization
+        self._tls_context_factory = tls_context_factory
         self._connection_factory = connection_factory
         self._wait = wait
 
@@ -185,7 +199,18 @@ class IssHttpTransport:
 
         policy = self._policy
         target = f"{self._path}?{urlencode([*self._query, ('start', start)])}"
-        context = ssl.create_default_context()
+        try:
+            context = self._tls_context_factory()
+        except Exception as exc:
+            raise HttpTransportError("TLS context creation failed") from exc
+        if (
+            not isinstance(context, ssl.SSLContext)
+            or context.verify_mode != ssl.CERT_REQUIRED
+            or not context.check_hostname
+        ):
+            raise HttpTransportError(
+                "TLS context must require certificate and hostname verification"
+            )
         backoff = policy.initial_backoff
         for attempt in range(1, policy.max_attempts + 1):
             retry_after = None
@@ -196,10 +221,16 @@ class IssHttpTransport:
                     )
                 ) as connection:
                     connection.response_class = _BoundedHttpResponse
+                    headers = {
+                        "Accept-Encoding": "identity",
+                        "Connection": "close",
+                    }
+                    if self._authorization is not None:
+                        headers["Authorization"] = self._authorization
                     connection.request(
                         "GET",
                         target,
-                        headers={"Accept-Encoding": "identity", "Connection": "close"},
+                        headers=headers,
                     )
                     with closing(connection.getresponse()) as response:
                         if response.status == 200:
