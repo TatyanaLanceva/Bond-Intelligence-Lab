@@ -15,6 +15,9 @@ The official references recorded in the source registry remain the authority:
 - [MOEX developer manual](https://fs.moex.com/files/6523);
 - [MOEX usage conditions](https://www.moex.com/a2193);
 - [MOEX data policy](https://www.moex.com/ru/datapolicy).
+- Candidate IZI paper-card profile: [source note](IZI_PAPER_SOURCE.md). The
+  supplied URL shape is technical evidence only, not provider documentation or
+  permission to collect data.
 
 The software license of a client library is separate from the rights to use,
 store or redistribute exchange data.
@@ -30,6 +33,7 @@ store or redistribute exchange data.
 | [aiomoexalgo](https://github.com/complicat9d/aiomoexalgo) | Sync/async clients, WebSocket support, bearer-token routing, Pydantic response validation and typed ISS/ALGOPACK models. MIT, Python >=3.12. | Requires third-party dependencies and a token for protected data. Its documentation itself records MOEX quirks: HTML error pages can arrive with HTTP 200 and token validity cannot be established from status codes alone. It still does not replace our permission evidence, raw-byte capture or Bronze storage. |
 | [Fiss](https://github.com/Kataane/Fiss) | .NET client with strict typed requests, cursor iteration and a Passport client that refreshes authentication. MIT. | It is a useful design reference for typed cursors and Passport renewal, but it is not a Python dependency and does not decide data licensing. |
 | [Finam Trade API](https://github.com/FinamWeb/finam-trade-api) / [Tinkoff Invest](https://github.com/Tinkoff/invest-python) | Authenticated broker APIs with historical data and, in some cases, order and streaming capabilities. | They require account secrets and account-level market-data rights. They are execution-oriented integrations, not a neutral public market-data source, and must remain outside the public repository and synthetic test suite. |
+| IZI Invest paper-card endpoint | Candidate single-card URL shape for an ISIN or ticker; the project has an offline URL builder and mapper only. | No official schema, field units, YTM availability, license, rate limit or automated-collection permission is confirmed. The website history route is not integrated. |
 
 ## Information worth reusing
 

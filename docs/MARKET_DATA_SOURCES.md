@@ -30,6 +30,23 @@ No paid subscription, authentication bypass, TLS downgrade or scraping workaroun
 is authorized by this document. Public fixtures must be synthetic. The candidate
 route above is a reference, not an instruction to make a request.
 
+## IZI Invest paper-card candidate (technical note, 2026-12-10)
+
+| Item | Status / evidence |
+|---|---|
+| Provider | IZI Invest, candidate paper-card endpoint |
+| Candidate route | `https://izi-invest.ru/api?f=json&command=paper&uid=<ISIN-or-ticker>` |
+| Evidence | A project participant supplied the URL shape in a technical message; this is not official provider documentation or a grant of data rights. |
+| Candidate fields | Current price, accrued interest and nominal were mentioned as possible card fields; yield-to-maturity is **not confirmed**. |
+| Automated collection / local storage / analysis | NOT CONFIRMED; disabled |
+| History route | A website history link was mentioned, but its schema, terms and stability are unverified; no history adapter exists. |
+| Current implementation | Offline URL builder and synthetic JSON mapper only; no network call or real response is stored. See [IZI source note](IZI_PAPER_SOURCE.md). |
+
+The IZI candidate must not be treated as an approved source until the current
+provider terms, schema, units, rate limits, retention and intended use are
+confirmed. A future adapter must keep credentials and any personal data outside
+the repository and must not bypass TLS, permissions or anti-automation controls.
+
 ## Compact JSON format
 
 Named top-level blocks contain columns, data and optionally metadata. Example
