@@ -92,6 +92,16 @@ Sprint 01.3 Complete: Quality gate passed. 9 automated tests implemented. Ruff a
 
 **Sprint 02.1 Complete:** Financial Mathematics module finalized. 210 automated tests passed. Ruff and Pytest configured. Editable install verified.
 
+**Sprint 03.1B Complete:** Synthetic ISS parsing, guarded HTTPS transport,
+offline pagination, Bronze storage, Bronze-to-Silver mapping, Silver quality
+profiling and atomic local Silver storage are implemented. Real market-source
+permissions remain unconfirmed, so no live collection is enabled.
+
+**Sprint 03.1C Initial Slice:** A deterministic Gold activity projection is
+implemented for normalized Silver datasets. It reports observation and trading
+status counts without filling missing values, mixing units or assigning an
+investment score.
+
 Implemented financial functions:
 - CashFlow: Cash flow modeling with dated transactions
 - DF: Discount factor calculation
