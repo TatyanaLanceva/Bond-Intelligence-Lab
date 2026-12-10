@@ -102,6 +102,11 @@ implemented for normalized Silver datasets. It reports observation and trading
 status counts without filling missing values, mixing units or assigning an
 investment score.
 
+**Candidate IZI paper source:** An offline URL profile and synthetic JSON
+mapper are implemented for the documented `paper` card shape. No live IZI or
+MOEX request is enabled; source rights and field semantics remain unconfirmed.
+See [the IZI source note](docs/IZI_PAPER_SOURCE.md).
+
 Implemented financial functions:
 - CashFlow: Cash flow modeling with dated transactions
 - DF: Discount factor calculation

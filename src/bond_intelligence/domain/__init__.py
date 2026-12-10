@@ -18,6 +18,7 @@ from .financial_math import (
     xirr,
     xnpv,
 )
+from .izi_paper import IziPaperSnapshot
 from .source_metadata import SourceMetadata
 from .validators import (
     validate_coupon_rate,
@@ -44,6 +45,7 @@ __all__ = [
     "BondInstrument",
     "DailyMarketSession",
     "SourceMetadata",
+    "IziPaperSnapshot",
     "TradingStatus",
     "PriceUnit",
     "VolumeUnit",
