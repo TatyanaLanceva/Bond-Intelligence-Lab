@@ -105,3 +105,7 @@ committed, logged or placed in a chat transcript.
    they are not a replacement for the analytical source contract.
 
 No provider is approved by this research for live collection yet.
+
+The [GitHub MOEX project survey](GITHUB_MOEX_PROJECT_SURVEY.md) adds a review
+of open-source ISS/bond clients, their licenses, pagination and board-handling
+trade-offs, and the pieces that can be used only as semantic references.
