@@ -58,10 +58,11 @@ def test_profile_builds_documented_endpoint_shape_without_network_access():
         "https://izi-invest.ru/api?f=json",
         "https://user:password@izi-invest.ru/api",
         "https://izi-invest.ru/api#fragment",
+        123,
     ],
 )
 def test_profile_requires_safe_https_origin(base_url):
-    with pytest.raises(ValueError):
+    with pytest.raises((TypeError, ValueError)):
         IziPaperSourceProfile(base_url=base_url)
 
 
@@ -130,6 +131,9 @@ def test_duplicate_keys_malformed_json_and_html_are_rejected(context):
         map_izi_paper_response('{"price":NaN}', context=context)
     with pytest.raises(IziPaperJsonError, match="UTF-8"):
         map_izi_paper_response(b"\xff", context=context)
+    huge_integer = '{"price":' + "9" * 5000 + "}"
+    with pytest.raises(IziPaperJsonError, match="Invalid JSON integer"):
+        map_izi_paper_response(huge_integer, context=context)
 
 
 def test_unknown_object_is_rejected(context):
@@ -167,6 +171,14 @@ def test_metadata_date_conflict_is_rejected(context):
     )
     with pytest.raises(IziPaperError, match="metadata.data_date"):
         map_izi_paper_response(payload(), context=conflicting)
+
+
+def test_nominal_currency_is_not_accepted_without_nominal_semantics(context):
+    with pytest.raises(IziPaperError, match="nominal-currency semantics"):
+        map_izi_paper_response(
+            '{"price":100,"currency":"RUB"}',
+            context=replace(context, nominal_semantics_confirmed=False),
+        )
 
 
 @pytest.mark.parametrize(
