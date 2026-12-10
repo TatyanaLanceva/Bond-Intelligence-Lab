@@ -11,6 +11,14 @@ Keys must be canonical nonblank strings, and all key fields must exist.
 Reference keys must be selected according to the verified dataset semantics.
 No implicit deduplication or primary-board selection occurs.
 
+The canonical collector path uses compact ISS JSON (the default `.json` shape)
+because it exposes a stable column list even on an empty terminal page. The
+offline `parse_iss_extended_response` helper also accepts
+`iss.json=extended` responses with object rows and maps them to the same
+`IssTable` shape, but extended pages must contain at least one row so that
+their inferred columns are unambiguous. Use compact JSON for paginated
+collection and terminal-page handling.
+
 Every page must have a valid cursor and matching requested INDEX. TOTAL,
 PAGESIZE and column order must stay constant. The parser validates individual
 page lengths; the collector rejects repeated keys within or across pages.
