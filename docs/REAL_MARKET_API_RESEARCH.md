@@ -108,4 +108,7 @@ No provider is approved by this research for live collection yet.
 
 The [GitHub MOEX project survey](GITHUB_MOEX_PROJECT_SURVEY.md) adds a review
 of open-source ISS/bond clients, their licenses, pagination and board-handling
-trade-offs, and the pieces that can be used only as semantic references.
+trade-offs, and the pieces that can be used only as semantic references. The
+[deep code-reuse research](GITHUB_CODE_REUSE_RESEARCH.md) records the audited
+files, license obligations, unsafe transport patterns and the offline work
+that can proceed before source permission is confirmed.
