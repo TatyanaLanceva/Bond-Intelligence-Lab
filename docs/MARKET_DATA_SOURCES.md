@@ -22,7 +22,7 @@ current endpoint compatibility or permission to use a dataset.
 | Free automated collection / local storage / analysis | NOT CONFIRMED; disabled |
 | Cloud transfer / derived-data export / redistribution | NOT CONFIRMED; disabled separately |
 | Actual access, delay, schema, rate limits, session codes | NOT VERIFIED for the candidate route |
-| Reference clients | https://github.com/WLM1ke/apimoex and https://github.com/WLM1ke/aiomoex ; software licensing is separate from data usage rights. No dependency adopted. |
+| Reference clients | [apimoex](https://github.com/WLM1ke/apimoex), [aiomoex](https://github.com/WLM1ke/aiomoex), [moexapi](https://github.com/kventinel/moexapi), [moexalgo](https://github.com/moexalgo/moexalgo), [aiomoexalgo](https://github.com/complicat9d/aiomoexalgo); software licensing is separate from data usage rights. No dependency adopted. See [real API research](REAL_MARKET_API_RESEARCH.md). |
 
 A future collector must record the actual agreement, allowed purposes, allowed
 fields, retention, redistribution/cloud permissions and source-specific limits.
