@@ -43,6 +43,102 @@
 | [`Ruvad39/go-moex-iss`](https://github.com/Ruvad39/go-moex-iss) | MIT Go-клиент с отдельными `BondInfo`, `BondData`, `BondHistory`; перечисляет десятки bond-полей | Хороший независимый словарь `SECID`, `BOARDID`, цен, доходностей, НКД, `FACEUNIT`, `CURRENCYID`, `DURATION` | Строго выглядящие структуры используют `float64`, `null`-семантика ограничена; часть marketdata помечена TODO; это не Python-код |
 | [`dtuminov/moex-backtest`](https://github.com/dtuminov/moex-backtest) | Типизированный history-клиент с timeout, retries, задержкой и постраничным сбором | Явно документирует фиксированный page size и различную глубину anonymous доступа | `httpx`/pandas, склейка страниц в DataFrame, без исходных байтов и source gate; проект ориентирован на equities/backtest, а не на наш Bronze |
 
+## Аудит репозиториев профиля `TatyanaLanceva`
+
+В профиле найден один самостоятельный прототип с прямой загрузкой MOEX и один
+более крупный анализатор портфеля. Проверка была статической по публичному коду;
+реальные запросы к MOEX и Smart-Lab не выполнялись.
+
+### [`bond`](https://github.com/TatyanaLanceva/bond)
+
+Главный файл [`step1_update_dataset.py`](https://github.com/TatyanaLanceva/bond/blob/main/step1_update_dataset.py)
+действительно содержит рабочий по замыслу конвейер обновления датасета:
+
+- `GET /iss/securities/{SECID}/coupons.json` для дат купонов;
+- `GET /iss/engines/stock/markets/bonds/boards/TQCB/securities/{SECID}.json`
+  с блоками `marketdata` и `securities`;
+- 24-часовой JSON-кэш по `SECID`, задержка 0,3 секунды и timeout 10 секунд;
+- расчёт `CLEAN_PRICE_RUB`, НКД, `DIRTY_PRICE_RUB`, текущей доходности и YTM.
+
+Это хороший источник доменных гипотез: какие поля нужны для расчёта и как
+выглядит fallback для НКД. Для интеграции в лабораторию код пока не подходит:
+
+- исключения и пустые ответы скрываются, retry нет, разрешение источника не
+  проверяется, редиректы и размер тела не ограничены, исходные bytes не
+  сохраняются;
+- запрос выполняется отдельно для каждого выпуска, а история купонов не имеет
+  отдельного кэша;
+- в репозитории нет `requirements.txt`, тестов и заявленной лицензии, поэтому
+  воспроизводимость и право повторного использования не подтверждены;
+- в каталоге лежат реальные CSV/JSON-снимки. Они не копируются в наш проект и
+  не рассматриваются как synthetic fixtures.
+
+Итог: `bond` — полезный личный ETL-прототип, но не готовый безопасный transport.
+
+### [`bond-portfolio-analyzer`](https://github.com/TatyanaLanceva/bond-portfolio-analyzer)
+
+Здесь есть наиболее близкий к нашей задаче набор модулей:
+
+- [`src/moex_bonds_update.py`](https://github.com/TatyanaLanceva/bond-portfolio-analyzer/blob/main/src/moex_bonds_update.py)
+  запрашивает TQCB/TQOB одним board-wide ISS-вызовом, склеивает `securities` и
+  `marketdata_yields` по `SECID`, фильтрует RUB/активные выпуски и считает
+  грязную цену;
+- [`src/moex_amort.py`](https://github.com/TatyanaLanceva/bond-portfolio-analyzer/blob/main/src/moex_amort.py)
+  правильно различает `amortizing`, `not_amortizing` и `unknown`, а тесты
+  проверяют, что сетевой сбой не превращается в «амортизации нет»;
+- [`src/facevalue.py`](https://github.com/TatyanaLanceva/bond-portfolio-analyzer/blob/main/src/facevalue.py)
+  явно запрещает fallback к номиналу 1000 и исключает неизвестный/не-RUB
+  номинал;
+- [`src/smartlab_ratings.py`](https://github.com/TatyanaLanceva/bond-portfolio-analyzer/blob/main/src/smartlab_ratings.py)
+  показывает HTML-парсинг рейтинга с кэшем и паузой между запросами.
+
+Публичные тесты в `tests/` используют mocks и не ходят в сеть — это полезный
+синтетический шаблон для нашего интеграционного слоя. При этом live-path нельзя
+считать проверенным: статический аудит выявил блокирующие несоответствия.
+
+1. В `moex_bonds_update.py` импорт написан как `from urllib.util import Retry`;
+   в Python 3.11 такого модуля/класса нет (для `requests` нужен
+   `urllib3.util.retry.Retry`).
+2. `fetch_moex_bonds_dataframe()` удаляет колонку `BOARD`, а затем
+   `_apply_ratings()` обращается к `df["BOARD"]`; ветка `fetch_ratings=True`
+   поэтому завершается `KeyError`.
+3. `requirements.txt` содержит только `requests`, хотя код импортирует как
+   минимум pandas, Streamlit и BeautifulSoup; чистая установка не воспроизводит
+   приложение.
+4. `facevalue.py` использует `logger.warning`, но logger в модуле не объявлен;
+   ветки обработки ошибки номинала могут завершиться `NameError`, а fallback
+   через bondization оставлен как `pass`.
+5. Все HTTP-вызовы прямые: нет нашего source-permission gate, лимита чтения
+   тела, сохранения raw bytes и явного запрета редиректов. `requests` по умолчанию
+   проверяет TLS, но это не заменяет требование явно зафиксировать проверку в
+   транспортном контракте.
+
+Таким образом, из этого репозитория можно заимствовать только идеи и
+синтетические тестовые сценарии: board-wide загрузку, объединение блоков ISS,
+различение `unknown` и отсутствия события, а также запрет неявного номинала.
+Код, live-кэши и рыночные CSV в Bond Intelligence Lab не переносятся.
+
+### Остальные репозитории профиля
+
+[`Netology`](https://github.com/TatyanaLanceva/Netology) содержит учебный
+BeautifulSoup-парсер поиска Habr (`basics_of_web_scrapping.ipynb`), но без
+таймаута и проверки статуса и без связи с котировками. Он не является
+кандидатом для MOEX-адаптера. [`my_diploma_project`](https://github.com/TatyanaLanceva/my_diploma_project)
+посвящён классификации транзакций, а [`Receipt-Intelligence-Lab`](https://github.com/TatyanaLanceva/Receipt-Intelligence-Lab)
+— чекам; пригодного рыночного клиента там не найдено. Во всех проверенных
+репозиториях лицензия явно не заявлена, поэтому повторное копирование кода
+нужно согласовывать отдельно.
+
+### Что из собственных проектов реально взять
+
+| Идея | Статус для лаборатории |
+|---|---|
+| Board-wide `TQCB`/`TQOB` и склейка ISS-блоков | Взять как сценарий synthetic fixture и provider mapping |
+| `ACCINT`/`ACCRUEDINT`, `WAPRICE`, `EFFECTIVEYIELD`, `FACEUNIT` | Взять как candidate-поля; единицы подтвердить source profile |
+| `unknown` вместо молчаливого `False`/нуля | Уже соответствует принятому контракту и усиливает тесты |
+| JSON-кэш и резервная копия CSV | Перенести только как policy-идею после согласования retention |
+| Прямые `requests.get`, smart-lab HTML, реальные CSV/JSON | Не переносить |
+
 ## Проекты, ориентированные именно на облигации
 
 ### `empenoso/moex-bond-search-and-analysis`
