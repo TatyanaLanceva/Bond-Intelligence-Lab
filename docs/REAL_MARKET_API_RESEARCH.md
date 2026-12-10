@@ -105,3 +105,7 @@ committed, logged or placed in a chat transcript.
    they are not a replacement for the analytical source contract.
 
 No provider is approved by this research for live collection yet.
+
+The follow-up [MOEX bond schema study](MOEX_BOND_SCHEMA_STUDY.md) records the
+candidate ISS routes, bond field groups, synthetic contract and the checks that
+must be completed before a provider-specific mapper is enabled.
