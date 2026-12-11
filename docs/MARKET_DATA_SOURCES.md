@@ -2,11 +2,11 @@
 
 ## Status and scope
 
-MOEX ISS (Informational and Statistical Server) is a candidate provider.
-This sprint implements an offline parser of synthetic compact ISS JSON only.
-There is no network client, authorized live data collection, domain mapping,
-market database or cloud export. Passing these tests does not establish access,
-current endpoint compatibility or permission to use a dataset.
+MOEX ISS (Informational and Statistical Server) is a candidate provider. The
+project includes an offline parser and a provider-gated HTTPS adapter. Live
+collection is an explicitly confirmed local operation; public tests and CI use
+synthetic responses only. Passing tests does not establish current endpoint
+compatibility or permission to use a dataset.
 
 ## Source registry (initial audit, 2026-12-07)
 
@@ -28,7 +28,8 @@ A future collector must record the actual agreement, allowed purposes, allowed
 fields, retention, redistribution/cloud permissions and source-specific limits.
 No paid subscription, authentication bypass, TLS downgrade or scraping workaround
 is authorized by this document. Public fixtures must be synthetic. The candidate
-route above is a reference, not an instruction to make a request.
+route above is a reference; a manual live request additionally requires a
+matching `SourcePermission` and explicit local confirmation.
 
 ## Compact JSON format
 
@@ -76,8 +77,10 @@ Zero page size is accepted only for a terminal empty page. INDEX > TOTAL is
 rejected. These are conservative local integrity checks for full compact pages,
 not claims about every possible ISS response. Filtered/partial pages and extended
 JSON are unsupported. Missing optional cursor means unknown pagination, never
-confirmed EOF. Request-offset matching, changing totals, duplicate pages,
-limits on payload size, retries, and snapshot consistency are future client tasks.
+confirmed EOF. Request-offset matching, changing totals and duplicate pages are
+enforced by the collector where applicable. HTTP payload limits and retry policy
+are enforced by the provider adapter; provider snapshot consistency and source
+rights remain separate concerns.
 
 ## Domain mapping — deferred to Sprint 03.1B.2
 
@@ -98,6 +101,6 @@ financial mapping, including BondInstrument, has been implemented in this sprint
 
 Offline tests exercise actual JSON decoding, exact Decimal, leading zeros,
 null/zero, reordered columns, missing/malformed/empty blocks, duplicate keys,
-row widths and valid/invalid cursor arithmetic. No network requests or new
-third-party dependencies. The full repository test suite and configured Ruff
-checks must be run after integration on the project baseline.
+row widths and valid/invalid cursor arithmetic. Public CI makes no network
+requests and adds no third-party dependencies. A separate local live probe is
+documented in [MOEX ISS adapter](MOEX_ISS_ADAPTER.md).

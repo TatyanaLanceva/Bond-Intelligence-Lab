@@ -66,7 +66,9 @@ Data collection and usage must comply with the applicable source terms and licen
 
 ## Privacy and Security
 
-This public repository is intended for reusable source code, documentation, and synthetic test data.
+This public repository is intended for reusable source code, documentation, and
+synthetic fixtures. Authorized live collection is an explicitly gated local
+operation; live responses and private financial data are not committed here.
 
 Personal investment policies, portfolio holdings, transaction records, credentials, and private financial datasets must remain outside the public repository.
 
@@ -92,10 +94,20 @@ Sprint 01.3 Complete: Quality gate passed. 9 automated tests implemented. Ruff a
 
 **Sprint 02.1 Complete:** Financial Mathematics module finalized. 210 automated tests passed. Ruff and Pytest configured. Editable install verified.
 
-**Sprint 03.1B Complete:** Synthetic ISS parsing, guarded HTTPS transport,
-offline pagination, Bronze storage, Bronze-to-Silver mapping, Silver quality
-profiling and atomic local Silver storage are implemented. Real market-source
-permissions remain unconfirmed, so no live collection is enabled.
+**Sprint 03.1B Complete:** ISS parsing, guarded HTTPS transport, offline
+pagination, Bronze storage, Bronze-to-Silver mapping, Silver quality profiling
+and atomic local Silver storage are implemented. The MOEX ISS adapter supports
+an explicitly confirmed manual history and current-quote probe; public tests
+and CI remain offline.
+
+The local Bronze/Silver orchestration example is documented in
+[BOND_DATA_COLLECTOR.md](docs/BOND_DATA_COLLECTOR.md).
+The current-quote Bronze format is documented in
+[ISS_QUOTE_BRONZE_STORAGE.md](docs/ISS_QUOTE_BRONZE_STORAGE.md).
+
+Current-quote orchestration also supports an explicitly confirmed local Bronze
+snapshot. The exact response bytes are stored in an immutable `response.bin`
+archive; no unapproved intraday-to-Silver mapping is performed.
 
 **Sprint 03.1C Initial Slice:** A deterministic Gold activity projection is
 implemented for normalized Silver datasets. It reports observation and trading
