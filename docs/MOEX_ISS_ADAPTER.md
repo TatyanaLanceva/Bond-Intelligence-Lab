@@ -129,8 +129,10 @@ python -m bond_intelligence.interfaces.moex_iss_live \
 ```
 
 Команда выводит только endpoint и счётчики страниц/строк/bytes; значения
-current quote доступны через Python-сервис, а raw-ответы не записываются
-автоматически. Перед первым реальным запросом нужно отдельно
+current quote доступны через Python-сервис. Для локального сохранения одного
+ответа используйте `examples/bond_data_collector.py --mode current`: он
+публикует raw-байты в Bronze через `iss_quote_bronze`, но не создаёт Silver.
+Перед первым реальным запросом нужно отдельно
 зафиксировать:
 
 1. выбранный endpoint, рынок, доску и поля;

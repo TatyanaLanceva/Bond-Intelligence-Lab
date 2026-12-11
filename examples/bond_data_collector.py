@@ -1,10 +1,11 @@
-"""Local Bronze/Silver orchestration example for MOEX ISS history.
+"""Local Bronze/Silver orchestration example for MOEX ISS bond data.
 
 This example deliberately contains no credentials, portfolio defaults or live
 network call at import time.  The collector composes the existing transport,
-pagination, Bronze and Silver contracts; it does not recreate their file
-formats.  Run it only after confirming the provider terms for the selected
-endpoint.
+pagination, Bronze and Silver contracts; it does not recreate their history
+formats.  Current quotes are stored as separate exact Bronze responses because
+they are not daily sessions.  Run it only after confirming the provider terms
+for the selected endpoint.
 """
 
 from __future__ import annotations
@@ -37,11 +38,17 @@ from bond_intelligence.infrastructure.market_data.iss_http_transport import (
     SourcePermission,
 )
 from bond_intelligence.infrastructure.market_data.iss_mapper import MappingContext
+from bond_intelligence.infrastructure.market_data.iss_quote_bronze import (
+    save_quote_snapshot,
+)
 from bond_intelligence.infrastructure.market_data.iss_silver import (
     map_bronze_snapshot,
 )
 from bond_intelligence.infrastructure.market_data.iss_silver_storage import (
     save_silver_dataset,
+)
+from bond_intelligence.infrastructure.market_data.moex_iss_quote import (
+    MoexIssCurrentQuoteService,
 )
 from bond_intelligence.infrastructure.market_data.moex_iss_transport import (
     MoexIssSourceProfile,
@@ -114,6 +121,35 @@ class BondCollectionResult:
         return value
 
 
+@dataclass(frozen=True, slots=True)
+class BondCurrentQuoteRequest:
+    """One validated non-paginated current-quote request."""
+
+    secid: str
+    boardid: str
+
+    def __post_init__(self) -> None:
+        _nonblank(self.secid, "secid")
+        _nonblank(self.boardid, "boardid")
+
+
+@dataclass(frozen=True, slots=True)
+class BondCurrentQuoteResult:
+    """Non-sensitive summary of one stored current-quote response."""
+
+    secid: str
+    boardid: str
+    marketdata_rows: int
+    securities_rows: int | None
+    marketdata_yields_rows: int | None
+    response_bytes: int
+    bronze_snapshot_id: str | None
+    error: str | None = None
+
+    def as_json(self) -> dict[str, Any]:
+        return asdict(self)
+
+
 class BondDataCollector:
     """Compose the existing MOEX history transport and storage contracts.
 
@@ -136,9 +172,7 @@ class BondDataCollector:
         volume_unit: VolumeUnit | None = None,
         settlement_currency: str | None = None,
         trade_count_semantics_confirmed: bool = False,
-        transport_factory: Callable[
-            [str, SourcePermission, HttpPolicy], Callable[[int], bytes]
-        ]
+        transport_factory: Callable[[str, SourcePermission, HttpPolicy], Any]
         | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         pause: Callable[[float], None] = sleep,
@@ -252,6 +286,67 @@ class BondDataCollector:
             silver_snapshot_id=silver_snapshot_id,
         )
 
+    def collect_current_quote(
+        self, request: BondCurrentQuoteRequest
+    ) -> BondCurrentQuoteResult:
+        """Fetch, validate and atomically store one current quote response.
+
+        Current quotes are intentionally stored in Bronze only.  The project
+        has no approved domain contract for intraday quote units and event
+        time, so this method does not invent a Silver ``DailyMarketSession``.
+        """
+
+        if not isinstance(request, BondCurrentQuoteRequest):
+            raise TypeError("request must be BondCurrentQuoteRequest")
+        endpoint = self.profile.current_endpoint(
+            request.secid,
+            board=request.boardid,
+        )
+        permission = SourcePermission(endpoint, self.permission_evidence)
+        page_bytes = min(
+            self.policy.max_page_bytes,
+            self.limits.max_page_bytes,
+            self.limits.max_total_bytes,
+        )
+        transport_policy = replace(self.policy, max_page_bytes=page_bytes)
+        transport = self._transport_factory(endpoint, permission, transport_policy)
+        fetch_current = getattr(transport, "fetch_current", None)
+        if not callable(fetch_current):
+            raise TypeError("transport_factory must return a current-quote transport")
+        quote = MoexIssCurrentQuoteService(
+            fetch_current,
+            max_rows=self.limits.max_rows,
+        ).fetch()
+        if len(quote.raw) > page_bytes:
+            raise ValueError("Current quote response byte limit exceeded")
+        metadata = SourceMetadata(
+            source_id="moex_iss",
+            dataset_id=f"current:{request.secid}:{request.boardid}",
+            retrieved_at=self._clock(),
+            schema_version="iss-current-v1",
+            provenance="MOEX ISS current quote endpoint",
+        )
+        bronze_snapshot_id = save_quote_snapshot(
+            self.bronze_root,
+            quote.raw,
+            metadata,
+        )
+        return BondCurrentQuoteResult(
+            secid=request.secid,
+            boardid=request.boardid,
+            marketdata_rows=quote.marketdata_rows,
+            securities_rows=(
+                len(quote.securities.rows) if quote.securities is not None else None
+            ),
+            marketdata_yields_rows=(
+                len(quote.marketdata_yields.rows)
+                if quote.marketdata_yields is not None
+                else None
+            ),
+            response_bytes=len(quote.raw),
+            bronze_snapshot_id=bronze_snapshot_id,
+        )
+
     def collect_portfolio(
         self,
         requests: Iterable[BondCollectionRequest],
@@ -326,12 +421,20 @@ def _write_json_atomic(path: Path, value: object) -> None:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Collect one MOEX ISS bond history into local Bronze/Silver."
+        description=(
+            "Collect one MOEX ISS bond history or current quote into local storage."
+        )
     )
     parser.add_argument("--security", required=True)
     parser.add_argument("--board", default="TQOB")
-    parser.add_argument("--from-date", required=True, type=_date)
-    parser.add_argument("--till-date", required=True, type=_date)
+    parser.add_argument(
+        "--mode",
+        choices=("history", "current"),
+        default="history",
+        help="history writes Bronze and Silver; current writes a Bronze response",
+    )
+    parser.add_argument("--from-date", type=_date)
+    parser.add_argument("--till-date", type=_date)
     parser.add_argument("--bronze-root", default="data/bronze")
     parser.add_argument("--silver-root", default="data/silver")
     parser.add_argument("--summary-path")
@@ -375,7 +478,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"${_EVIDENCE_ENV}"
         )
 
-    result = BondDataCollector(
+    if args.mode == "history" and (args.from_date is None or args.till_date is None):
+        parser.error("history mode requires --from-date and --till-date")
+    if args.mode == "current" and (
+        args.from_date is not None or args.till_date is not None
+    ):
+        parser.error("current mode does not accept --from-date or --till-date")
+
+    collector = BondDataCollector(
         permission_evidence=args.permission_evidence,
         bronze_root=args.bronze_root,
         silver_root=args.silver_root,
@@ -389,14 +499,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             max_attempts=args.max_attempts,
             max_page_bytes=min(args.max_page_bytes, args.max_total_bytes),
         ),
-    ).collect_bond(
-        BondCollectionRequest(
-            secid=args.security,
-            boardid=args.board,
-            from_date=args.from_date,
-            till_date=args.till_date,
-        )
     )
+    if args.mode == "history":
+        result = collector.collect_bond(
+            BondCollectionRequest(
+                secid=args.security,
+                boardid=args.board,
+                from_date=args.from_date,
+                till_date=args.till_date,
+            )
+        )
+    else:
+        result = collector.collect_current_quote(
+            BondCurrentQuoteRequest(
+                secid=args.security,
+                boardid=args.board,
+            )
+        )
     if args.summary_path:
         _write_json_atomic(Path(args.summary_path), {"results": [result.as_json()]})
     print(json.dumps(result.as_json(), sort_keys=True))

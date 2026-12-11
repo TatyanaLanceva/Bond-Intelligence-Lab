@@ -102,6 +102,12 @@ and CI remain offline.
 
 The local Bronze/Silver orchestration example is documented in
 [BOND_DATA_COLLECTOR.md](docs/BOND_DATA_COLLECTOR.md).
+The current-quote Bronze format is documented in
+[ISS_QUOTE_BRONZE_STORAGE.md](docs/ISS_QUOTE_BRONZE_STORAGE.md).
+
+Current-quote orchestration also supports an explicitly confirmed local Bronze
+snapshot. The exact response bytes are stored in an immutable `response.bin`
+archive; no unapproved intraday-to-Silver mapping is performed.
 
 **Sprint 03.1C Initial Slice:** A deterministic Gold activity projection is
 implemented for normalized Silver datasets. It reports observation and trading
