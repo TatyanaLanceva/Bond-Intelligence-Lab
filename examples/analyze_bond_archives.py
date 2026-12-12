@@ -1,226 +1,125 @@
-"""Offline report for one local current-quote and history pair.
-
-The command reads only already published Bronze/Silver archives.  It never
-opens a network connection and never prints the raw response bytes.  Values
-from the current ISS tables are reported exactly as parsed; missing fields stay
-``null`` and are not inferred from another table.
-"""
+"""Print a verified offline report from local collector summaries."""
 
 from __future__ import annotations
 
 import argparse
 import json
-from collections.abc import Mapping, Sequence
-from decimal import Decimal
-from os import PathLike
-from pathlib import Path
+from collections.abc import Sequence
 from typing import Any
 
-from bond_intelligence.infrastructure.market_data.iss_quote_bronze import (
-    load_quote_snapshot,
-)
-from bond_intelligence.infrastructure.market_data.iss_silver_storage import (
-    load_silver_dataset,
-)
-from bond_intelligence.infrastructure.market_data.moex_iss_quote import (
-    parse_moex_iss_current_quote,
-)
-from bond_intelligence.infrastructure.market_data.moex_iss_transport import (
-    MoexIssSourceProfile,
-)
-
-_CURRENT_FIELDS = (
-    "SECID",
-    "BOARDID",
-    "LAST",
-    "BID",
-    "OFFER",
-    "YIELD",
-    "YIELDATPREVWAPRICE",
+from bond_intelligence.application.bond_archive_report import analyze_archives
+from bond_intelligence.infrastructure.market_data.moex_iss_audit import (
+    ArchiveAnalysisError,
 )
 
 
-class ArchiveAnalysisError(ValueError):
-    """Local summary or archive contents cannot be analyzed safely."""
-
-
-def _summary(path: Path) -> dict[str, Any]:
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise ArchiveAnalysisError(f"Cannot read summary: {path}") from exc
-    if not isinstance(value, dict) or set(value) != {"results"}:
-        raise ArchiveAnalysisError(f"Invalid summary structure: {path}")
-    results = value["results"]
-    if not isinstance(results, list) or len(results) != 1:
-        raise ArchiveAnalysisError(f"Summary must contain exactly one result: {path}")
-    result = results[0]
-    if not isinstance(result, dict):
-        raise ArchiveAnalysisError(f"Invalid summary result: {path}")
-    return result
-
-
-def _required_text(result: Mapping[str, Any], name: str) -> str:
-    value = result.get(name)
-    if not isinstance(value, str) or not value.strip():
-        raise ArchiveAnalysisError(f"Summary field {name!r} is missing or invalid")
-    return value
-
-
-def _json_value(value: Any) -> Any:
-    if isinstance(value, Decimal):
-        return str(value)
-    if isinstance(value, (str, int, bool)) or value is None:
-        return value
-    raise ArchiveAnalysisError(f"Unsupported parsed value type: {type(value).__name__}")
-
-
-def _table_row(table: Any, *, secid: str, boardid: str) -> Mapping[str, Any] | None:
-    for row in table.rows:
-        if row.get("SECID") == secid and row.get("BOARDID") == boardid:
-            return row
-    return None
-
-
-def _selected_fields(row: Mapping[str, Any] | None) -> dict[str, Any]:
-    if row is None:
-        return {name: None for name in _CURRENT_FIELDS}
-    return {name: _json_value(row.get(name)) for name in _CURRENT_FIELDS}
-
-
-def _nonzero(value: Decimal | None) -> bool:
-    return value is not None and value != 0
-
-
-def _verified_endpoint(result: Mapping[str, Any], *, expected: str, name: str) -> str:
-    value = result.get("endpoint")
+def _cell(value: Any) -> str:
     if value is None:
-        # Summaries created before endpoint attestation remain readable.  The
-        # deterministic profile route is returned as an auditable expectation.
-        return expected
-    if not isinstance(value, str) or not value.strip():
-        raise ArchiveAnalysisError(f"Summary field {name!r} is invalid")
-    if value != expected:
-        raise ArchiveAnalysisError(f"Summary field {name!r} does not match request")
-    return value
+        return "н/д"
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)[1:-1]
+    return str(value)
 
 
-def analyze_archives(
-    *,
-    current_summary_path: str | PathLike[str],
-    history_summary_path: str | PathLike[str],
-    bronze_root: str | PathLike[str] = "data/bronze",
-    silver_root: str | PathLike[str] = "data/silver",
-) -> dict[str, Any]:
-    """Load and report one current quote plus one verified history dataset."""
-
-    current_summary = _summary(Path(current_summary_path))
-    history_summary = _summary(Path(history_summary_path))
-    secid = _required_text(current_summary, "secid")
-    boardid = _required_text(current_summary, "boardid")
-    if (
-        history_summary.get("secid") != secid
-        or history_summary.get("boardid") != boardid
-    ):
-        raise ArchiveAnalysisError(
-            "Current and history summaries identify different instruments"
-        )
-
-    profile = MoexIssSourceProfile(market="bonds")
-    current_endpoint = _verified_endpoint(
-        current_summary,
-        expected=profile.current_endpoint(secid, board=boardid),
-        name="endpoint",
-    )
-    from_date = _required_text(history_summary, "from_date")
-    till_date = _required_text(history_summary, "till_date")
-    history_endpoint = _verified_endpoint(
-        history_summary,
-        expected=profile.history_endpoint(
-            secid,
-            board=boardid,
-            from_date=from_date,
-            till_date=till_date,
-        ),
-        name="endpoint",
-    )
-
-    bronze_id = _required_text(current_summary, "bronze_snapshot_id")
-    quote_snapshot = load_quote_snapshot(Path(bronze_root), bronze_id)
-    quote = parse_moex_iss_current_quote(quote_snapshot.payload)
-    securities_row = _table_row(quote.securities, secid=secid, boardid=boardid)
-    marketdata_row = _table_row(quote.marketdata, secid=secid, boardid=boardid)
-    yields_row = (
-        _table_row(quote.marketdata_yields, secid=secid, boardid=boardid)
-        if quote.marketdata_yields is not None
-        else None
-    )
-
-    silver_id = _required_text(history_summary, "silver_snapshot_id")
-    silver = load_silver_dataset(Path(silver_root), silver_id)
-    sessions = tuple(sorted(silver.sessions, key=lambda session: session.trade_date))
-    expected_rows = history_summary.get("row_count")
-    if type(expected_rows) is not int or expected_rows != len(sessions):
-        raise ArchiveAnalysisError("History summary row_count does not match Silver")
-    dates = [session.trade_date for session in sessions]
-
-    return {
-        "current": {
-            "secid": secid,
-            "boardid": boardid,
-            "endpoint": current_endpoint,
-            "bronze_snapshot_id": bronze_id,
-            "response_bytes": len(quote.raw),
-            "marketdata_rows": quote.marketdata_rows,
-            "securities_rows": (
-                len(quote.securities.rows) if quote.securities is not None else None
-            ),
-            "marketdata_yields_rows": (
-                len(quote.marketdata_yields.rows)
-                if quote.marketdata_yields is not None
-                else None
-            ),
-            "securities": _selected_fields(securities_row),
-            "marketdata": _selected_fields(marketdata_row),
-            "marketdata_yields": _selected_fields(yields_row),
-        },
-        "history": {
-            "secid": secid,
-            "boardid": boardid,
-            "endpoint": history_endpoint,
-            "bronze_snapshot_id": _required_text(history_summary, "bronze_snapshot_id"),
-            "silver_snapshot_id": silver_id,
-            "session_count": len(sessions),
-            "first_trade_date": dates[0].isoformat() if dates else None,
-            "last_trade_date": dates[-1].isoformat() if dates else None,
-            "nonzero_close_price": sum(
-                _nonzero(session.close_price) for session in sessions
-            ),
-            "nonzero_volume": sum(_nonzero(session.volume) for session in sessions),
-        },
+def _source(section: dict[str, Any]) -> str:
+    transport = {
+        "default_https": "штатный HTTPS",
+        "injected": "внешний транспорт",
+        "unknown": "транспорт неизвестен",
     }
+    origin = {
+        "manifest": "URL в архиве",
+        "summary": "URL только в сводке",
+        "not_recorded": "URL не записан",
+    }
+    return f"{transport[section['transport']]}, {origin[section['endpoint_source']]}"
 
 
-def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Analyze local MOEX Bronze/Silver archives without network access."
+def _brief(report: dict[str, Any]) -> str:
+    current, history = report["current"], report["history"]
+    quote, bond = current["marketdata"], current["securities"]
+    last = history["latest_session"] or {}
+    return "\n".join(
+        (
+            f"{current['secid']} / {current['boardid']}",
+            f"  Снимок получен {current['retrieved_at']}  [{_source(current)}]",
+            f"  LAST {_cell(quote['LAST'])}   BID {_cell(quote['BID'])}   "
+            f"OFFER {_cell(quote['OFFER'])}   YIELD {_cell(quote['YIELD'])}",
+            f"  Номинал {_cell(bond['FACEVALUE'])} {_cell(bond['FACEUNIT'])}   "
+            f"НКД {_cell(bond['ACCRUEDINT'])}",
+            f"  Дата купона {_cell(bond['NEXTCOUPON'])}   "
+            f"COUPONVALUE {_cell(bond['COUPONVALUE'])}   "
+            f"Погашение {_cell(bond['MATDATE'])}",
+            f"  История получена {history['retrieved_at']}  [{_source(history)}]",
+            f"  Сессий {history['session_count']}   "
+            f"{_cell(history['first_trade_date'])} - "
+            f"{_cell(history['last_trade_date'])}",
+            f"  Последняя сессия   CLOSE {_cell(last.get('close_price'))}   "
+            f"VOLUME {_cell(last.get('volume'))}   "
+            f"ACCINT {_cell(last.get('accrued_interest'))}",
+            f"  Пропуски   CLOSE {history['missing_close_price']}   "
+            f"VOLUME {history['missing_volume']}",
+        )
     )
-    parser.add_argument("--current-summary", required=True)
-    parser.add_argument("--history-summary", required=True)
-    parser.add_argument("--bronze-root", default="data/bronze")
-    parser.add_argument("--silver-root", default="data/silver")
-    return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
-    report = analyze_archives(
-        current_summary_path=args.current_summary,
-        history_summary_path=args.history_summary,
-        bronze_root=args.bronze_root,
-        silver_root=args.silver_root,
+    parser = argparse.ArgumentParser(
+        description="Analyze local MOEX Bronze/Silver archives without network access."
     )
-    print(json.dumps(report, ensure_ascii=False, sort_keys=True))
+    parser.add_argument("--current-summary")
+    parser.add_argument("--history-summary")
+    parser.add_argument(
+        "--pair",
+        nargs=2,
+        action="append",
+        metavar=("CURRENT", "HISTORY"),
+        help="repeat for a watchlist of local summary file pairs",
+    )
+    parser.add_argument("--bronze-root", default="data/bronze")
+    parser.add_argument("--silver-root", default="data/silver")
+    parser.add_argument("--format", choices=("json", "brief"), default="json")
+    args = parser.parse_args(argv)
+    if args.pair:
+        if args.current_summary or args.history_summary:
+            parser.error("use --pair separately from individual summary flags")
+        pairs = args.pair
+    elif args.current_summary and args.history_summary:
+        pairs = [(args.current_summary, args.history_summary)]
+    else:
+        parser.error("provide both summary flags or at least one --pair")
+
+    reports = {}
+    for index, (current, history) in enumerate(pairs, start=1):
+        try:
+            report = analyze_archives(
+                current_summary_path=current,
+                history_summary_path=history,
+                bronze_root=args.bronze_root,
+                silver_root=args.silver_root,
+            )
+        except ArchiveAnalysisError as exc:
+            parser.error(f"pair {index}: {exc}")
+        except FileNotFoundError:
+            parser.error(f"pair {index}: missing archive, check roots and snapshot IDs")
+        except (ValueError, OSError) as exc:
+            parser.error(
+                f"pair {index}: invalid input or archive ({type(exc).__name__})"
+            )
+        key = report["current"]["secid"], report["current"]["boardid"]
+        if key in reports:
+            parser.error(f"pair {index}: duplicate security and board")
+        reports[key] = report
+
+    ordered = [reports[key] for key in sorted(reports)]
+    if args.format == "brief":
+        print("\n\n".join(map(_brief, ordered)))
+        print(
+            "\nн/д = нет данных. Время получения указано в UTC. "
+            "Единицы и задержка источника требуют проверки."
+        )
+    else:
+        print(json.dumps(ordered if args.pair else ordered[0], sort_keys=True))
     return 0
 
 

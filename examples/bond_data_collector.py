@@ -47,6 +47,11 @@ from bond_intelligence.infrastructure.market_data.iss_silver import (
 from bond_intelligence.infrastructure.market_data.iss_silver_storage import (
     save_silver_dataset,
 )
+from bond_intelligence.infrastructure.market_data.moex_iss_audit import (
+    collection_provenance,
+    validate_history,
+    validate_quote,
+)
 from bond_intelligence.infrastructure.market_data.moex_iss_quote import (
     MoexIssCurrentQuoteService,
 )
@@ -58,6 +63,25 @@ from bond_intelligence.infrastructure.market_data.moex_iss_transport import (
 _LIVE_CONFIRMATION = "I_UNDERSTAND_MOEX_LIVE_REQUESTS"
 _EVIDENCE_ENV = "MOEX_ISS_PERMISSION_EVIDENCE"
 _KEY_COLUMNS = ("SECID", "BOARDID", "TRADEDATE")
+_TransportFactory = Callable[[str, SourcePermission, HttpPolicy], Any]
+
+
+def _prepare_transport(
+    endpoint: str,
+    permission: SourcePermission,
+    policy: HttpPolicy,
+    factory: _TransportFactory | None,
+    mapping: dict[str, object] | None = None,
+) -> tuple[Any, str]:
+    """Keep the transport selection and its archive label together."""
+    provenance = collection_provenance(
+        endpoint, injected=factory is not None, mapping=mapping
+    )
+    if factory is None:
+        transport = MoexIssTransport(endpoint, permission=permission, policy=policy)
+    else:
+        transport = factory(endpoint, permission, policy)
+    return transport, provenance
 
 
 def _nonblank(value: str, name: str) -> str:
@@ -107,7 +131,7 @@ class BondCollectionResult:
 
     secid: str
     boardid: str
-    endpoint: str
+    endpoint: str | None
     from_date: date
     till_date: date
     row_count: int
@@ -174,8 +198,7 @@ class BondDataCollector:
         volume_unit: VolumeUnit | None = None,
         settlement_currency: str | None = None,
         trade_count_semantics_confirmed: bool = False,
-        transport_factory: Callable[[str, SourcePermission, HttpPolicy], Any]
-        | None = None,
+        transport_factory: _TransportFactory | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         pause: Callable[[float], None] = sleep,
         inter_request_delay: float = 1.0,
@@ -222,18 +245,9 @@ class BondDataCollector:
         self._clock = clock
         self._pause = pause
         self._inter_request_delay = float(inter_request_delay)
-        self._transport_factory = transport_factory or self._default_transport
-        if not callable(self._transport_factory):
+        if transport_factory is not None and not callable(transport_factory):
             raise TypeError("transport_factory must be callable")
-
-    def _default_transport(
-        self, endpoint: str, permission: SourcePermission, policy: HttpPolicy
-    ) -> Callable[[int], bytes]:
-        return MoexIssTransport(
-            endpoint,
-            permission=permission,
-            policy=policy,
-        )
+        self._transport_factory = transport_factory
 
     def collect_bond(self, request: BondCollectionRequest) -> BondCollectionResult:
         """Collect, validate, and atomically publish one history dataset."""
@@ -253,7 +267,10 @@ class BondDataCollector:
             self.limits.max_total_bytes,
         )
         transport_policy = replace(self.policy, max_page_bytes=page_bytes)
-        fetch = self._transport_factory(endpoint, permission, transport_policy)
+        mapping = self.mapping_context.copy()
+        fetch, provenance = _prepare_transport(
+            endpoint, permission, transport_policy, self._transport_factory, mapping
+        )
         pages = collect_pages(
             fetch,
             key_columns=_KEY_COLUMNS,
@@ -269,13 +286,20 @@ class BondDataCollector:
             ),
             retrieved_at=retrieved_at,
             schema_version="iss-history-v1",
-            provenance="MOEX ISS history endpoint",
+            provenance=provenance,
         )
         bronze_snapshot_id = save_snapshot(self.bronze_root, pages, metadata)
         snapshot = load_snapshot(self.bronze_root, bronze_snapshot_id)
         dataset = map_bronze_snapshot(
             snapshot,
-            context=MappingContext(metadata=metadata, **self.mapping_context),
+            context=MappingContext(metadata=metadata, **mapping),
+        )
+        validate_history(
+            dataset,
+            secid=request.secid,
+            boardid=request.boardid,
+            from_date=request.from_date,
+            till_date=request.till_date,
         )
         silver_snapshot_id = save_silver_dataset(self.silver_root, dataset)
         return BondCollectionResult(
@@ -312,7 +336,9 @@ class BondDataCollector:
             self.limits.max_total_bytes,
         )
         transport_policy = replace(self.policy, max_page_bytes=page_bytes)
-        transport = self._transport_factory(endpoint, permission, transport_policy)
+        transport, provenance = _prepare_transport(
+            endpoint, permission, transport_policy, self._transport_factory
+        )
         fetch_current = getattr(transport, "fetch_current", None)
         if not callable(fetch_current):
             raise TypeError("transport_factory must return a current-quote transport")
@@ -322,12 +348,13 @@ class BondDataCollector:
         ).fetch()
         if len(quote.raw) > page_bytes:
             raise ValueError("Current quote response byte limit exceeded")
+        validate_quote(quote, secid=request.secid, boardid=request.boardid)
         metadata = SourceMetadata(
             source_id="moex_iss",
             dataset_id=f"current:{request.secid}:{request.boardid}",
             retrieved_at=self._clock(),
             schema_version="iss-current-v1",
-            provenance="MOEX ISS current quote endpoint",
+            provenance=provenance,
         )
         bronze_snapshot_id = save_quote_snapshot(
             self.bronze_root,
@@ -366,6 +393,8 @@ class BondDataCollector:
         for index, request in enumerate(requests):
             if not isinstance(request, BondCollectionRequest):
                 raise TypeError("requests must contain BondCollectionRequest values")
+            if index > 0 and self._inter_request_delay:
+                self._pause(self._inter_request_delay)
             try:
                 results.append(self.collect_bond(request))
             except Exception as exc:
@@ -377,12 +406,7 @@ class BondDataCollector:
                     BondCollectionResult(
                         secid=request.secid,
                         boardid=request.boardid,
-                        endpoint=self.profile.history_endpoint(
-                            request.secid,
-                            board=request.boardid,
-                            from_date=request.from_date.isoformat(),
-                            till_date=request.till_date.isoformat(),
-                        ),
+                        endpoint=None,
                         from_date=request.from_date,
                         till_date=request.till_date,
                         row_count=0,
@@ -391,8 +415,6 @@ class BondDataCollector:
                         error=type(exc).__name__,
                     )
                 )
-            if index > 0 and self._inter_request_delay:
-                self._pause(self._inter_request_delay)
         if summary_path is not None:
             _write_json_atomic(
                 Path(summary_path),

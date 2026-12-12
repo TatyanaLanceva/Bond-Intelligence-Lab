@@ -29,11 +29,11 @@ MOEX_ISS_LIVE_CONFIRM=I_UNDERSTAND_MOEX_LIVE_REQUESTS \
 MOEX_ISS_PERMISSION_EVIDENCE='<non-secret approved terms/ticket reference>' \
 python examples/bond_data_collector.py \
   --confirm-live \
-  --security SU26030RMFS0 \
+  --security SYNTH \
   --board TQOB \
   --from-date 2026-09-12 \
   --till-date 2026-12-11 \
-  --summary-path data/bronze/portfolio_summary_2026-12-11.json
+  --summary-path data/bronze/history_SYNTH.json
 ```
 
 Для одной текущей котировки (без дат) используется тот же явный live-gate:
@@ -45,23 +45,41 @@ MOEX_ISS_PERMISSION_EVIDENCE='<non-secret approved terms/ticket reference>' \
 python examples/bond_data_collector.py \
   --confirm-live \
   --mode current \
-  --security SU26030RMFS0 \
+  --security SYNTH \
   --board TQOB \
-  --summary-path data/bronze/current_quote_summary.json
+  --summary-path data/bronze/current_SYNTH.json
 ```
 
-`data/`, `reports/` и локальные summaries исключены из Git. Portfolio summary
-может содержать чувствительные сведения и должен оставаться на локальной
-машине. Credentials, cookies и API keys в аргументы, evidence, логи и файлы
-проекта не передаются.
+`SYNTH` обозначает синтетический пример. Выберите допустимый выпуск и доску
+перед разрешённым запросом. Файлы сводок сохраняйте в исключённых из Git
+каталогах `data/` или `reports/`. Произвольный путь к JSON вне этих каталогов
+может попасть в Git. Избегайте повторного использования имени сводки, если
+нужна история ссылок на снимки. В аргументах, evidence, логах и файлах
+проекта нельзя размещать пароли, cookies и ключи API.
 
-Параметр `--summary-path` содержит endpoint без permission evidence,
-идентификаторы snapshot, даты, количество строк, размеры ответа и тип ошибки;
-исходные ответы в него не копируются. Endpoint фиксирует фактический
-разрешённый маршрут MOEX ISS и не содержит секретов. Сырые страницы истории
-находятся внутри локального Bronze archive,
-нормализованные строки — в локальном Silver archive, а current quote хранится
-отдельным Bronze archive с `response.bin`.
+## Что сохраняется
+
+Файл `--summary-path` содержит настроенный маршрут, идентификаторы снимков,
+счётчики и сведения о запросе. Страницы истории находятся в архиве Bronze,
+дневные сессии — в Silver. Котировка хранится в отдельном архиве Bronze
+с `response.bin`. В списке запросов `collect_portfolio` выдерживает паузу
+между выпусками. При `continue_on_error=True` для неудачного запроса
+сохраняются тип ошибки и пустые ссылки на маршрут и снимки.
+
+Новые манифесты используют существующее поле `SourceMetadata.provenance`.
+Оно содержит каноническую JSON-строку версии 1 с маршрутом, способом
+выбора транспорта и, для истории, параметрами преобразования в Silver.
+Для пагинации зафиксирован базовый URL. Значение `start` добавляется при
+запросе каждой страницы. Сборщик не записывает permission evidence,
+заголовки или журнал сетевых попыток. Метаданные входят в контрольную
+сумму манифеста. Они фиксируют выбранные параметры, подлинность источника
+требует отдельного подтверждения.
+
+До сохранения котировки сборщик сверяет идентификаторы выпуска и доски.
+После сохранения исходной истории он проверяет ключи и диапазон дат всех
+сессий до публикации Silver. Если эта проверка завершается ошибкой,
+исходный Bronze остаётся доступен для диагностики.
+См. [локальную проверку архивов и отчёт](OFFLINE_ARCHIVE_ANALYSIS.md).
 
 ## Ограничения
 

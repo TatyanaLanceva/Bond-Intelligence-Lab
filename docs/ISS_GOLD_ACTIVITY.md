@@ -43,3 +43,17 @@ gold = build_gold_activity(silver_dataset)
 for summary in gold.summaries:
     print(summary.secid, summary.traded_session_count)
 ```
+
+## Последнее наблюдение по выпуску и доске
+
+Функция `build_gold_observations` из `iss_gold_observations` выполняет
+проверки `build_gold_activity` и возвращает кортеж объектов `GoldObservation`
+в порядке `(SECID, BOARDID)`. У каждого есть профиль `activity`, полная
+последняя по дате сессия `latest` и два счётчика ненулевых значений
+`nonzero_close_price` и `nonzero_volume`. Пустой набор даёт пустой кортеж.
+
+Ноль входит в число наблюдений `activity`, но исключается из ненулевых.
+Пропуск исключается из обоих счётчиков. Если последняя цена отсутствует,
+проекция сохраняет пропуск. Подстановки цены за более раннюю дату нет.
+Даты относятся к имеющимся строкам и не гарантируют полноту календаря.
+Поля используются в [локальном отчёте](OFFLINE_ARCHIVE_ANALYSIS.md).
