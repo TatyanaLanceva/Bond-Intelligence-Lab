@@ -25,6 +25,9 @@ from bond_intelligence.infrastructure.market_data.iss_silver_storage import (
 from bond_intelligence.infrastructure.market_data.moex_iss_quote import (
     parse_moex_iss_current_quote,
 )
+from bond_intelligence.infrastructure.market_data.moex_iss_transport import (
+    MoexIssSourceProfile,
+)
 
 _CURRENT_FIELDS = (
     "SECID",
@@ -89,6 +92,19 @@ def _nonzero(value: Decimal | None) -> bool:
     return value is not None and value != 0
 
 
+def _verified_endpoint(result: Mapping[str, Any], *, expected: str, name: str) -> str:
+    value = result.get("endpoint")
+    if value is None:
+        # Summaries created before endpoint attestation remain readable.  The
+        # deterministic profile route is returned as an auditable expectation.
+        return expected
+    if not isinstance(value, str) or not value.strip():
+        raise ArchiveAnalysisError(f"Summary field {name!r} is invalid")
+    if value != expected:
+        raise ArchiveAnalysisError(f"Summary field {name!r} does not match request")
+    return value
+
+
 def analyze_archives(
     *,
     current_summary_path: str | PathLike[str],
@@ -109,6 +125,25 @@ def analyze_archives(
         raise ArchiveAnalysisError(
             "Current and history summaries identify different instruments"
         )
+
+    profile = MoexIssSourceProfile(market="bonds")
+    current_endpoint = _verified_endpoint(
+        current_summary,
+        expected=profile.current_endpoint(secid, board=boardid),
+        name="endpoint",
+    )
+    from_date = _required_text(history_summary, "from_date")
+    till_date = _required_text(history_summary, "till_date")
+    history_endpoint = _verified_endpoint(
+        history_summary,
+        expected=profile.history_endpoint(
+            secid,
+            board=boardid,
+            from_date=from_date,
+            till_date=till_date,
+        ),
+        name="endpoint",
+    )
 
     bronze_id = _required_text(current_summary, "bronze_snapshot_id")
     quote_snapshot = load_quote_snapshot(Path(bronze_root), bronze_id)
@@ -133,6 +168,7 @@ def analyze_archives(
         "current": {
             "secid": secid,
             "boardid": boardid,
+            "endpoint": current_endpoint,
             "bronze_snapshot_id": bronze_id,
             "response_bytes": len(quote.raw),
             "marketdata_rows": quote.marketdata_rows,
@@ -151,6 +187,7 @@ def analyze_archives(
         "history": {
             "secid": secid,
             "boardid": boardid,
+            "endpoint": history_endpoint,
             "bronze_snapshot_id": _required_text(history_summary, "bronze_snapshot_id"),
             "silver_snapshot_id": silver_id,
             "session_count": len(sessions),

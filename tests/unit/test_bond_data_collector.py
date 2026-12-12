@@ -79,6 +79,10 @@ def test_collector_publishes_verified_bronze_and_silver(tmp_path):
 
     assert result.row_count == 1
     assert result.error is None
+    assert result.endpoint.endswith(
+        "/history/engines/stock/markets/bonds/boards/TQOB/securities/SYNTH.json"
+        "?iss.meta=off&from=2026-12-01&till=2026-12-01"
+    )
     bronze = load_snapshot(tmp_path / "bronze", result.bronze_snapshot_id)
     silver = load_silver_dataset(tmp_path / "silver", result.silver_snapshot_id)
     assert bronze.pages.payloads == (history_page(),)
@@ -106,6 +110,9 @@ def test_collector_publishes_current_quote_bronze_only(tmp_path):
     assert result.marketdata_rows == 1
     assert result.securities_rows == 1
     assert result.marketdata_yields_rows is None
+    assert result.endpoint.endswith(
+        "/engines/stock/markets/bonds/boards/TQOB/securities/SYNTH.json?iss.meta=off"
+    )
     assert result.response_bytes == len(current_quote_payload())
     snapshot = load_quote_snapshot(tmp_path / "bronze", result.bronze_snapshot_id)
     assert snapshot.payload == current_quote_payload()
@@ -168,6 +175,10 @@ def test_portfolio_summary_contains_only_non_sensitive_result_metadata(tmp_path)
     assert pauses == [1.0]
     payload = json.loads(summary.read_text(encoding="utf-8"))
     assert len(payload["results"]) == 2
+    assert payload["results"][0]["endpoint"].endswith(
+        "/history/engines/stock/markets/bonds/boards/TQOB/securities/SYNTH.json"
+        "?iss.meta=off&from=2026-12-01&till=2026-12-01"
+    )
     assert "local-approved-ticket" not in summary.read_text(encoding="utf-8")
 
 

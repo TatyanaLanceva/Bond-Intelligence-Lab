@@ -107,6 +107,7 @@ class BondCollectionResult:
 
     secid: str
     boardid: str
+    endpoint: str
     from_date: date
     till_date: date
     row_count: int
@@ -139,6 +140,7 @@ class BondCurrentQuoteResult:
 
     secid: str
     boardid: str
+    endpoint: str
     marketdata_rows: int
     securities_rows: int | None
     marketdata_yields_rows: int | None
@@ -279,6 +281,7 @@ class BondDataCollector:
         return BondCollectionResult(
             secid=request.secid,
             boardid=request.boardid,
+            endpoint=endpoint,
             from_date=request.from_date,
             till_date=request.till_date,
             row_count=pages.row_count,
@@ -334,6 +337,7 @@ class BondDataCollector:
         return BondCurrentQuoteResult(
             secid=request.secid,
             boardid=request.boardid,
+            endpoint=endpoint,
             marketdata_rows=quote.marketdata_rows,
             securities_rows=(
                 len(quote.securities.rows) if quote.securities is not None else None
@@ -373,6 +377,12 @@ class BondDataCollector:
                     BondCollectionResult(
                         secid=request.secid,
                         boardid=request.boardid,
+                        endpoint=self.profile.history_endpoint(
+                            request.secid,
+                            board=request.boardid,
+                            from_date=request.from_date.isoformat(),
+                            till_date=request.till_date.isoformat(),
+                        ),
                         from_date=request.from_date,
                         till_date=request.till_date,
                         row_count=0,

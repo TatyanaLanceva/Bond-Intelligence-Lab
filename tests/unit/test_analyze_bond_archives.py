@@ -155,11 +155,18 @@ def test_analyzer_extracts_current_values_and_history_metrics(tmp_path):
     assert report["current"]["marketdata"]["YIELD"] == "12.3"
     assert report["current"]["securities"]["BID"] == "99.8"
     assert report["current"]["marketdata_yields"]["YIELD"] == "12.31"
+    assert report["current"]["endpoint"].endswith(
+        "/engines/stock/markets/bonds/boards/TQOB/securities/SYNTH.json?iss.meta=off"
+    )
     assert report["history"]["session_count"] == 3
     assert report["history"]["first_trade_date"] == "2026-12-01"
     assert report["history"]["last_trade_date"] == "2026-12-03"
     assert report["history"]["nonzero_close_price"] == 1
     assert report["history"]["nonzero_volume"] == 1
+    assert report["history"]["endpoint"].endswith(
+        "/history/engines/stock/markets/bonds/boards/TQOB/securities/SYNTH.json"
+        "?iss.meta=off&from=2026-12-01&till=2026-12-03"
+    )
 
 
 def test_analyzer_rejects_summary_count_mismatch(tmp_path):
