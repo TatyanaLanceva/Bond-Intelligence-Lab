@@ -113,6 +113,9 @@ An explicitly confirmed, bounded reference probe can list candidate bond SECIDs
 from the MOEX `securities` block. It does not infer activity or financial
 semantics; see [MOEX_REFERENCE_DISCOVERY.md](docs/MOEX_REFERENCE_DISCOVERY.md).
 
+Saved current/history results can be inspected without another network request
+with [OFFLINE_ARCHIVE_ANALYSIS.md](docs/OFFLINE_ARCHIVE_ANALYSIS.md).
+
 **Sprint 03.1C Initial Slice:** A deterministic Gold activity projection is
 implemented for normalized Silver datasets. It reports observation and trading
 status counts without filling missing values, mixing units or assigning an
