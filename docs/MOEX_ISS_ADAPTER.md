@@ -95,6 +95,25 @@ for row in quote.marketdata.rows:
 не назначает единицы цены, валюту, доходность или торговый сигнал; эти поля
 можно передавать в отдельный mapper только после проверки текущей схемы.
 
+Если конкретный SECID не подтверждён, ограниченный reference-пробник получает
+только блок `securities` с явным лимитом:
+
+```bash
+PYTHONPATH=src \
+MOEX_ISS_LIVE_CONFIRM=I_UNDERSTAND_MOEX_LIVE_REQUESTS \
+MOEX_ISS_PERMISSION_EVIDENCE='<non-secret approved terms/ticket reference>' \
+python -m bond_intelligence.interfaces.moex_iss_live \
+  --confirm-live \
+  --mode reference \
+  --market bonds \
+  --board TQOB \
+  --reference-limit 100
+```
+
+Reference mode не делает выводов об активности и не заменяет проверку
+источника. Подробный контракт описан в
+[`MOEX_REFERENCE_DISCOVERY.md`](MOEX_REFERENCE_DISCOVERY.md).
+
 ## Включение live-режима
 
 Live-сбор в репозитории по умолчанию не включён. Для ручной проверки можно

@@ -33,6 +33,14 @@ def test_profile_can_build_market_wide_endpoint_without_board():
     )
 
 
+def test_profile_builds_bounded_reference_endpoint():
+    profile = MoexIssSourceProfile(market="bonds", board="TQOB")
+    assert profile.reference_endpoint(limit=25) == (
+        "https://iss.moex.com/iss/engines/stock/markets/bonds/boards/TQOB/"
+        "securities.json?iss.meta=off&iss.only=securities&limit=25"
+    )
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [
@@ -65,6 +73,13 @@ def test_profile_rejects_invalid_security_or_dates(method, args):
     else:
         with pytest.raises(ValueError):
             profile.history_endpoint("SBER", from_date="01-01-2026")
+
+
+@pytest.mark.parametrize("limit", [0, -1, 1.0, True, 1001])
+def test_profile_rejects_unbounded_reference_limit(limit):
+    profile = MoexIssSourceProfile(market="bonds", board="TQOB")
+    with pytest.raises(ValueError):
+        profile.reference_endpoint(limit=limit)
 
 
 @pytest.mark.parametrize(

@@ -109,6 +109,10 @@ Current-quote orchestration also supports an explicitly confirmed local Bronze
 snapshot. The exact response bytes are stored in an immutable `response.bin`
 archive; no unapproved intraday-to-Silver mapping is performed.
 
+An explicitly confirmed, bounded reference probe can list candidate bond SECIDs
+from the MOEX `securities` block. It does not infer activity or financial
+semantics; see [MOEX_REFERENCE_DISCOVERY.md](docs/MOEX_REFERENCE_DISCOVERY.md).
+
 **Sprint 03.1C Initial Slice:** A deterministic Gold activity projection is
 implemented for normalized Silver datasets. It reports observation and trading
 status counts without filling missing values, mixing units or assigning an

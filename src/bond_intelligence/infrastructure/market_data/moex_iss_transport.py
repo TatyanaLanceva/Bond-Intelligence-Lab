@@ -112,6 +112,24 @@ class MoexIssSourceProfile:
             path += f"/{_security(security)}"
         return f"{path}.json?{self._query()}"
 
+    def reference_endpoint(self, *, board: str | None = None, limit: int = 100) -> str:
+        """Build a bounded securities-only endpoint for SECID discovery.
+
+        The endpoint is a candidate provider route.  ``limit`` is deliberately
+        bounded before it reaches the URL; pagination and provider-specific
+        completeness remain caller responsibilities.
+        """
+
+        if type(limit) is not int or not 0 < limit <= 1_000:
+            raise ValueError("limit must be an integer from 1 through 1000")
+        path = f"{self._root}/{self._scope(board=board)}/securities.json"
+        query = (
+            ("iss.meta", self.meta),
+            ("iss.only", "securities"),
+            ("limit", str(limit)),
+        )
+        return f"{path}?{urlencode(query)}"
+
     def history_endpoint(
         self,
         security: str | None = None,

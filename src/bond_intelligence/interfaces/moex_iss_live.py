@@ -1,4 +1,4 @@
-"""Explicitly confirmed manual MOEX ISS history/current probe.
+"""Explicitly confirmed manual MOEX ISS history/current/reference probe.
 
 This module provides an opt-in command-line entry point for a local, manually
 approved request. It never runs in tests or CI unless the caller explicitly
@@ -24,6 +24,9 @@ from bond_intelligence.infrastructure.market_data.iss_http_transport import (
 from bond_intelligence.infrastructure.market_data.moex_iss_quote import (
     MoexIssCurrentQuoteService,
 )
+from bond_intelligence.infrastructure.market_data.moex_iss_reference import (
+    MoexIssReferenceService,
+)
 from bond_intelligence.infrastructure.market_data.moex_iss_transport import (
     MoexIssSourceProfile,
     MoexIssTransport,
@@ -45,23 +48,34 @@ def _positive_int(value: str) -> int:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Run one explicitly confirmed MOEX ISS history/current probe."
+        description=(
+            "Run one explicitly confirmed MOEX ISS history/current/reference probe."
+        )
     )
-    parser.add_argument("--security", required=True, help="ISS security identifier")
+    parser.add_argument("--security", help="ISS security identifier")
     parser.add_argument("--engine", default="stock")
     parser.add_argument("--market", required=True, help="ISS market, e.g. shares/bonds")
     parser.add_argument("--board", required=True, help="ISS board, e.g. TQBR/TQOB")
     parser.add_argument(
         "--mode",
-        choices=("history", "current"),
+        choices=("history", "current", "reference"),
         default="history",
-        help="history uses dates/pagination; current fetches one quote response",
+        help=(
+            "history uses dates/pagination; current fetches one quote; "
+            "reference discovers bounded securities"
+        ),
     )
     parser.add_argument("--from-date", dest="from_date")
     parser.add_argument("--till-date", dest="till_date")
     parser.add_argument("--max-pages", type=_positive_int, default=1)
     parser.add_argument("--max-rows", type=_positive_int, default=10_000)
     parser.add_argument("--max-attempts", type=_positive_int, default=3)
+    parser.add_argument(
+        "--reference-limit",
+        type=_positive_int,
+        default=100,
+        help="maximum securities requested in reference mode (at most 1000)",
+    )
     parser.add_argument("--max-page-bytes", type=_positive_int, default=4 * 1024 * 1024)
     parser.add_argument(
         "--max-total-bytes", type=_positive_int, default=64 * 1024 * 1024
@@ -100,10 +114,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     if args.mode == "history" and (args.from_date is None or args.till_date is None):
         parser.error("history mode requires --from-date and --till-date")
-    if args.mode == "current" and (
+    if args.mode in {"current", "reference"} and (
         args.from_date is not None or args.till_date is not None
     ):
-        parser.error("current mode does not accept --from-date or --till-date")
+        parser.error(f"{args.mode} mode does not accept --from-date or --till-date")
+    if args.mode in {"history", "current"} and args.security is None:
+        parser.error(f"{args.mode} mode requires --security")
+    if args.mode == "reference" and args.security is not None:
+        parser.error("reference mode does not accept --security")
+    if args.mode == "reference" and args.reference_limit > 1_000:
+        parser.error("--reference-limit must not exceed 1000")
 
     profile = MoexIssSourceProfile(
         engine=args.engine,
@@ -116,8 +136,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             from_date=args.from_date,
             till_date=args.till_date,
         )
-    else:
+    elif args.mode == "current":
         endpoint = profile.current_endpoint(args.security)
+    else:
+        endpoint = profile.reference_endpoint(limit=args.reference_limit)
     permission = SourcePermission(endpoint=endpoint, evidence=args.permission_evidence)
     page_bytes = min(args.max_page_bytes, args.max_total_bytes)
     fetch = MoexIssTransport(
@@ -145,7 +167,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "rows": pages.row_count,
             "total_bytes": pages.total_bytes,
         }
-    else:
+    elif args.mode == "current":
         quote = MoexIssCurrentQuoteService(
             fetch.fetch_current,
             max_rows=args.max_rows,
@@ -157,6 +179,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                 len(quote.securities.rows) if quote.securities is not None else None
             ),
             "total_bytes": len(quote.raw),
+        }
+    else:
+        reference = MoexIssReferenceService(
+            fetch.fetch_current,
+            max_rows=min(args.max_rows, args.reference_limit),
+        ).fetch()
+        summary = {
+            "mode": args.mode,
+            "securities_rows": reference.row_count,
+            "securities_columns": list(reference.securities.columns),
+            "sample_secids": list(reference.secids[:10]),
+            "total_bytes": len(reference.raw),
         }
     print(
         json.dumps(

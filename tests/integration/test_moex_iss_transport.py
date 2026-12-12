@@ -16,6 +16,9 @@ from bond_intelligence.infrastructure.market_data.iss_http_transport import (
 from bond_intelligence.infrastructure.market_data.moex_iss_quote import (
     MoexIssCurrentQuoteService,
 )
+from bond_intelligence.infrastructure.market_data.moex_iss_reference import (
+    MoexIssReferenceService,
+)
 from bond_intelligence.infrastructure.market_data.moex_iss_transport import (
     MoexIssSourceProfile,
     MoexIssTransport,
@@ -28,6 +31,8 @@ ENDPOINT = PROFILE.history_endpoint(
 PERMISSION = SourcePermission(ENDPOINT, "Synthetic test only")
 CURRENT_ENDPOINT = PROFILE.current_endpoint("SYNTH")
 CURRENT_PERMISSION = SourcePermission(CURRENT_ENDPOINT, "Synthetic test only")
+REFERENCE_ENDPOINT = PROFILE.reference_endpoint(limit=2)
+REFERENCE_PERMISSION = SourcePermission(REFERENCE_ENDPOINT, "Synthetic test only")
 
 
 class ScriptedSocket:
@@ -73,6 +78,21 @@ def current_page():
                 "marketdata": {
                     "columns": ["SECID", "BOARDID", "LAST"],
                     "data": [["SYNTH", "TQBR", 101.25]],
+                }
+            },
+            separators=(",", ":"),
+        ).encode()
+        + b"\n"
+    )
+
+
+def reference_page():
+    return (
+        json.dumps(
+            {
+                "securities": {
+                    "columns": ["SECID", "SHORTNAME"],
+                    "data": [["SYNTH1", "One"], ["SYNTH2", "Two"]],
                 }
             },
             separators=(",", ":"),
@@ -149,6 +169,26 @@ def test_moex_iss_transport_fetches_current_response_without_start():
     assert request.startswith(
         b"GET /iss/engines/stock/markets/shares/boards/TQBR/"
         b"securities/SYNTH.json?iss.meta=off HTTP/1.1\r\n"
+    )
+    assert b"start=" not in request
+
+
+def test_moex_iss_transport_fetches_reference_without_start():
+    fetch, sockets = make_transport(
+        endpoint=REFERENCE_ENDPOINT,
+        permission=REFERENCE_PERMISSION,
+        raw=reference_page(),
+    )
+
+    reference = MoexIssReferenceService(fetch.fetch_current).fetch()
+
+    assert reference.raw == reference_page()
+    assert reference.secids == ("SYNTH1", "SYNTH2")
+    assert sockets[0].closed
+    (request,) = sockets[0].sent
+    assert request.startswith(
+        b"GET /iss/engines/stock/markets/shares/boards/TQBR/"
+        b"securities.json?iss.meta=off&iss.only=securities&limit=2 HTTP/1.1\r\n"
     )
     assert b"start=" not in request
 
