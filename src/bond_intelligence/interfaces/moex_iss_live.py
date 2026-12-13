@@ -2,8 +2,8 @@
 
 This module provides an opt-in command-line entry point for a local, manually
 approved request. It never runs in tests or CI unless the caller explicitly
-sets both confirmation controls. The probe reports only collection metadata;
-it does not write raw market data to the repository.
+sets both confirmation controls. The probe reports collection metadata and
+optionally archives a reference response in the local Bronze directory.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import argparse
 import json
 import os
 from collections.abc import Sequence
+from datetime import UTC, datetime
 
 from bond_intelligence.infrastructure.market_data.iss_collector import (
     CollectionLimits,
@@ -20,6 +21,9 @@ from bond_intelligence.infrastructure.market_data.iss_collector import (
 from bond_intelligence.infrastructure.market_data.iss_http_transport import (
     HttpPolicy,
     SourcePermission,
+)
+from bond_intelligence.infrastructure.market_data.iss_reference_storage import (
+    save_reference,
 )
 from bond_intelligence.infrastructure.market_data.moex_iss_quote import (
     MoexIssCurrentQuoteService,
@@ -78,6 +82,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--max-page-bytes", type=_positive_int, default=4 * 1024 * 1024)
     parser.add_argument(
+        "--save-reference",
+        action="store_true",
+        help="Save exact reference bytes in the private data/bronze directory",
+    )
+    parser.add_argument(
         "--max-total-bytes", type=_positive_int, default=64 * 1024 * 1024
     )
     parser.add_argument(
@@ -124,6 +133,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("reference mode does not accept --security")
     if args.mode == "reference" and args.reference_limit > 1_000:
         parser.error("--reference-limit must not exceed 1000")
+    if args.save_reference and (
+        args.mode != "reference" or args.engine != "stock" or args.market != "bonds"
+    ):
+        parser.error("--save-reference requires --mode reference on stock/bonds")
 
     profile = MoexIssSourceProfile(
         engine=args.engine,
@@ -192,6 +205,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             "sample_secids": list(reference.secids[:10]),
             "total_bytes": len(reference.raw),
         }
+        if args.save_reference:
+            retrieved_at = datetime.now(UTC)
+            try:
+                path = save_reference(reference.raw, board=args.board)
+            except (OSError, ValueError):
+                parser.error("Cannot save the validated reference in data/bronze")
+            summary["reference_path"] = path.as_posix()
+            summary["retrieved_at"] = retrieved_at.isoformat()
     print(
         json.dumps(
             {
