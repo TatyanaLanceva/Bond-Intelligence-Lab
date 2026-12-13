@@ -19,6 +19,15 @@ def test_gross_schedule_reconciles_income_and_capital():
     assert group["coupon"] == "1668"
     assert group["amortization"] == "2400"
     assert group["redemption"] == "13600"
+    assert group["years"] == [
+        {
+            "year": "2027",
+            "coupon": "1368",
+            "amortization": "2400",
+            "redemption": "3600",
+        },
+        {"year": "2028", "coupon": "300", "amortization": "0", "redemption": "10000"},
+    ]
     assert group["months"][1] == {
         "month": "2027-07",
         "coupon": "480",

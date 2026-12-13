@@ -25,6 +25,7 @@ def summarize_payments(
     """Total only known future cash amounts within one currency."""
     totals = _zeroes()
     months = defaultdict(_zeroes)
+    years = defaultdict(_zeroes)
     payments = []
     for payment in calendar:
         event = payment.event
@@ -40,6 +41,7 @@ def summarize_payments(
             category = "amortization"
         totals[category] += amount
         months[when[:7]][category] += amount
+        years[when[:4]][category] += amount
         payments.append(
             {
                 "date": when,
@@ -56,6 +58,10 @@ def summarize_payments(
         "months": [
             {"month": month, **{key: str(value) for key, value in amounts.items()}}
             for month, amounts in sorted(months.items())
+        ],
+        "years": [
+            {"year": year, **{key: str(value) for key, value in amounts.items()}}
+            for year, amounts in sorted(years.items())
         ],
     }
 

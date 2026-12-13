@@ -2,10 +2,11 @@
 
 from collections import defaultdict
 from datetime import date, datetime
-from decimal import Context, Decimal, localcontext
+from decimal import Decimal, localcontext
 from hashlib import sha256
 from pathlib import Path
 
+from bond_intelligence.domain.financial_math import _calculation_context
 from bond_intelligence.domain.planning import PlannedPosition
 from bond_intelligence.domain.source_metadata import SourceMetadata
 
@@ -98,7 +99,7 @@ def parse_plan(payload: bytes) -> tuple[PlannedPosition, ...]:
         amount = _money(row["VALUE"])
         if not amount.is_finite() or not -8 <= amount.as_tuple().exponent <= 11:
             raise ValueError("Unsupported payment precision")
-    with localcontext(Context(prec=50)):
+    with localcontext(_calculation_context(50)):
         events = map_bondization_tables(
             BondizationTables(
                 coupons=(tables["coupons"],),

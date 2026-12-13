@@ -73,12 +73,15 @@ def value_bond(
                 max_iterations=160,
             )
             growth = 1 + annual_yield
-            first = second = Decimal(0)
+            present = first = second = Decimal(0)
             for flow in receipts:
                 years = Decimal((flow.date - settlement).days) / 365
                 pv = flow.amount / growth**years
+                present += pv
                 first += years * pv
                 second += years * (years + 1) * pv
+            if abs(present - dirty) > dirty * Decimal("1e-14"):
+                raise ValueError("Yield does not reproduce the dirty price")
 
             # Anchor XNPV at settlement, including no purchase cost in the PV.
             shocked = xnpv(

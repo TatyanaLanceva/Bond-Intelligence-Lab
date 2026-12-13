@@ -3,9 +3,10 @@
 import re
 from dataclasses import dataclass
 from datetime import date
-from decimal import Context, Decimal, localcontext
+from decimal import Decimal, localcontext
 
 from .bond_schedule import BondScheduleEvent, BondScheduleEventType
+from .financial_math import _calculation_context
 from .source_metadata import SourceMetadata
 from .validators import validate_calendar_date
 
@@ -63,7 +64,7 @@ class PlannedPosition:
             raise TypeError("Expected source metadata")
         if not isinstance(self.events, tuple):
             raise TypeError("Expected immutable events")
-        with localcontext(Context(prec=50)):
+        with localcontext(_calculation_context(50)):
             self._check_schedule()
 
     def _check_schedule(self) -> None:

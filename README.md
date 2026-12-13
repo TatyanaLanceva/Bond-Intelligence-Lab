@@ -90,6 +90,13 @@ Personal investment policies, portfolio holdings, transaction records, credentia
 
 ## Project Status
 
+В [руководстве по планированию](docs/BOND_PLANNING.md) собраны команды
+для семи направлений дорожной карты. Доступны локальная проверка выгрузки
+IZI, календарь выплат, оценка фиксированных потоков, агрегация по валютам,
+процентный риск, автономный HTML и сравнение двух прогнозов цены.
+В руководстве указаны границы каждого этапа. Чекбоксы выше относятся к полным
+модулям, включая задачи за пределами этого первого сценария.
+
 Sprint 01.3 Complete: Quality gate passed. 9 automated tests implemented. Ruff and Pytest configured. Editable install verified.
 
 **Sprint 02.1 Complete:** Financial Mathematics module finalized. 210 automated tests passed. Ruff and Pytest configured. Editable install verified.
@@ -136,10 +143,10 @@ duplicate-page suppression, explicit `0000-00-00` offer-date handling and
 optional amortization-total checks. No provider calls or real market fixtures
 are included.
 
-**Candidate IZI paper source:** An offline URL profile and synthetic JSON
-mapper are implemented for the documented `paper` card shape. No live IZI or
-MOEX request is enabled; source rights and field semantics remain unconfirmed.
-See [the IZI source note](docs/IZI_PAPER_SOURCE.md).
+**IZI Invest.** В дополнение к профилю одиночной карточки поддерживается
+локальная выгрузка `get_paper` с несколькими облигациями, наблюдениями цен и
+будущими выплатами. Команда не подключается к счёту и не отправляет запросов.
+Подробнее в [описании источника](docs/IZI_PAPER_SOURCE.md).
 
 Implemented financial functions:
 - CashFlow: Cash flow modeling with dated transactions

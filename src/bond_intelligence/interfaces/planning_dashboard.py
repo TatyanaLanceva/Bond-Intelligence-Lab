@@ -9,7 +9,11 @@ _CATEGORIES = {
     "amortization": "Амортизация",
     "redemption": "Погашение",
 }
-_SOURCES = {"synthetic": "СИНТЕТИЧЕСКИЙ ПРИМЕР", "local": "Локальный сценарий"}
+_SOURCES = {
+    "synthetic": "СИНТЕТИЧЕСКИЙ ПРИМЕР",
+    "local": "Локальный сценарий",
+    "izi": "IZI Invest · Локальная выгрузка",
+}
 _STYLE = """
 *{box-sizing:border-box}
 body{margin:0;color:#122f40;background:#f3f5f6;font:16px/1.5 system-ui,sans-serif;
@@ -141,12 +145,7 @@ def _table(headers: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
     )
 
 
-def _currency_panel(index: int, group: dict, shock: int) -> str:
-    unit = escape(group["currency"])
-    cards = "".join(
-        f"<div>{name}<strong>{_number(group[key])}</strong></div>"
-        for key, name in {"dirty_value": "Стоимость с НКД", **_CATEGORIES}.items()
-    )
+def _risk_panel(group: dict, shock: int) -> str:
     positions = _table(
         (
             "Выпуск",
@@ -174,6 +173,110 @@ def _currency_panel(index: int, group: dict, shock: int) -> str:
             for p in group["positions"]
         ],
     )
+    return f"""
+<details open>
+<summary>Процентный риск по выпускам</summary>
+<p>При росте доходности каждого выпуска на <b>+{escape(str(shock))} б. п.</b>
+расчётная стоимость составит <b>{_number(group["shocked_value"])}
+{escape(group["currency"])}</b>.
+Доли рассчитаны внутри валюты. Доходность указана к погашению.</p>
+{positions}
+</details>
+"""
+
+
+def _izi_panel(group: dict) -> str:
+    def value(number: str | None) -> str:
+        return "—" if number is None else number.replace(".", ",")
+
+    positions = _table(
+        (
+            "Выпуск",
+            "Погашение",
+            "Цена карточки, %",
+            "На дату запроса, %",
+            "Доходность IZI, %",
+            "Точек истории",
+        ),
+        [
+            (
+                p["secid"],
+                _date(p["maturity"]),
+                value(p["card_price_pct"]),
+                value(p["price_at_date_pct"]),
+                value(p["provider_ytm_pct"]),
+                str(p["observation_count"]),
+            )
+            for p in group["positions"]
+        ],
+    )
+    panel = f"""
+<details open><summary>Данные IZI по выпускам</summary>
+<p>Цена указана в процентах от номинала. Время последней сделки неизвестно.
+Доходность к погашению взята из карточки. Полная цена без НКД не вычисляется.
+Прочерк означает отсутствие данных.</p>{positions}</details>"""
+    scores = []
+    for pos in group["positions"]:
+        if "backtest" not in pos:
+            continue
+        test = pos["backtest"]
+        for key, label in (("validation", "Проверка"), ("test", "Тест")):
+            period = test[key]
+            scores.append(
+                (
+                    pos["secid"],
+                    label,
+                    _date(str(period["first_target_date"])),
+                    _date(str(period["last_target_date"])),
+                    str(period["pair_count"]),
+                    f"{Decimal(period['naive_mae']):.4f}".replace(".", ","),
+                    f"{Decimal(period['mean_change_mae']):.4f}".replace(".", ","),
+                )
+            )
+    if scores:
+        panel += """
+<details open><summary>Ошибка прогноза следующей цены</summary>
+<p>Средняя абсолютная ошибка в процентных пунктах номинала.
+Чем она меньше, тем точнее прогноз. Интервалы между наблюдениями могут
+различаться. Модель использует среднее изменение на обучающем периоде.</p>"""
+        panel += (
+            _table(
+                ("Выпуск", "Период", "С", "По", "Пар", "Без изменения", "Модель"),
+                scores,
+            )
+            + "</details>"
+        )
+    return panel
+
+
+def _currency_panel(index: int, group: dict, report: dict) -> str:
+    unit = escape(group["currency"])
+    izi = report["kind"] == "izi"
+    title = "Сценарий" if izi else "Портфель"
+    first = (
+        f"<div>Выпусков<strong>{len(group['positions'])}</strong></div>"
+        if izi
+        else f"<div>С НКД<strong>{_number(group['dirty_value'])}</strong></div>"
+    )
+    cards = first + "".join(
+        f"<div>{name}<strong>{_number(group[key])}</strong></div>"
+        for key, name in _CATEGORIES.items()
+    )
+    details = _izi_panel(group) if izi else _risk_panel(group, report["shock_bps"])
+    years = ""
+    if group.get("years"):
+        totals = _table(
+            ("Год", *_CATEGORIES.values(), "Всего"),
+            [
+                (
+                    row["year"],
+                    *(_number(row[k]) for k in _CATEGORIES),
+                    _number(sum(Decimal(row[k]) for k in _CATEGORIES)),
+                )
+                for row in group["years"]
+            ],
+        )
+        years = f"<details open><summary>По годам · {unit}</summary>{totals}</details>"
     payments = _table(
         ("Дата", "Выпуск", "Вид выплаты", "Сумма"),
         [
@@ -191,21 +294,17 @@ def _currency_panel(index: int, group: dict, shock: int) -> str:
  {"checked" if index == 0 else ""}>
 <label for="c{index}">{unit}</label>
 <section id="panel{index}">
-<h2>Портфель в {unit}</h2>
+<h2>{title} в {unit}</h2>
 <div class="cards">{cards}</div>
+{details if izi else ""}
+{years}
 <article>
 <h2>Календарь выплат</h2>
 <p>Показаны только месяцы с запланированными выплатами.
 Амортизация и погашение возвращают капитал.</p>
 {_calendar(group["months"])}
 </article>
-<details open>
-<summary>Процентный риск по выпускам</summary>
-<p>При росте доходности каждого выпуска на <b>+{escape(str(shock))} б. п.</b>
-расчётная стоимость составит <b>{_number(group["shocked_value"])} {unit}</b>.
-Доли рассчитаны внутри валюты. Доходность указана к погашению.</p>
-{positions}
-</details>
+{"" if izi else details}
 <details><summary>Все выплаты по датам · {unit}</summary>{payments}</details>
 </section>
 """
@@ -215,9 +314,18 @@ def render_dashboard(report: dict) -> str:
     """Render a trusted report schema, escaping data and never fetching assets."""
     with localcontext(Context(prec=50, rounding=ROUND_HALF_EVEN)):
         panels = "".join(
-            _currency_panel(i, group, report["shock_bps"])
+            _currency_panel(i, group, report)
             for i, group in enumerate(report["currencies"])
         )
+    if report["kind"] == "izi":
+        caption = (
+            "По одной бумаге каждого выпуска"
+            f" · Выгрузка {_date(report['retrieved_at'][:10])}"
+            f" · Дата запроса {_date(report['request_date'])}"
+        )
+    else:
+        caption = f"Дата расчётов {_date(report['settlement'])}"
+    label = _SOURCES["synthetic" if report.get("synthetic") else report["kind"]]
     return f"""<!doctype html>
 <html lang="ru"><head>
 <meta charset="utf-8">
@@ -228,9 +336,9 @@ def render_dashboard(report: dict) -> str:
 <title>План выплат · Bond Intelligence Lab</title>
 <style>{_STYLE}</style></head>
 <body><main>
-<header>Bond Intelligence Lab <mark>{_SOURCES[report["kind"]]}</mark></header>
+<header>Bond Intelligence Lab <mark>{label}</mark></header>
 <h1>План выплат по облигациям</h1>
-<p>Дата расчётов {_date(report["settlement"])} · До налогов и комиссий</p>
+<p>{caption} · До налогов и комиссий</p>
 <div class="tabs">{panels}</div>
 <footer><p><small>Суммы округлены до двух знаков. Сценарий предполагает
 исполнение всех выплат. Он не прогнозирует прибыль.</small></p></footer>
