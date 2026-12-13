@@ -1,0 +1,24 @@
+{
+  "synthetic": true,
+  "date": "2030-01-03",
+  "count": 1,
+  "items": [
+    {
+      "uid": "DEMO-A:moex",
+      "type": "bond",
+      "price_unit": "percent",
+      "currency": "RUB",
+      "price": 99.3,
+      "facevalue": 200,
+      "maturity": "2032-03-01",
+      "payments": {
+        "coupons": {
+          "future": [
+            {"date": "2031-03-01", "coupon": 10.25, "amortization": 50, "facevalue": 200},
+            {"date": "2032-03-01", "coupon": 9, "amortization": 150, "facevalue": 150}
+          ]
+        }
+      }
+    }
+  ]
+}
