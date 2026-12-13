@@ -44,5 +44,6 @@ This in-memory operation does not roll back external transport side effects.
 Stable cursor values and unique keys cannot prove a consistent provider
 snapshot if records change during collection. Dataset snapshot guarantees,
 actual schemas, source permissions, provider rate limits, storage and cloud
-export remain separate tasks. Do not use live market data until
-the relevant rights and source semantics are established.
+export remain separate tasks. Live collection is allowed only through a
+manually confirmed provider adapter after the relevant rights and source
+semantics are established; public tests remain offline.
