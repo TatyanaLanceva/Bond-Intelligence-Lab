@@ -97,6 +97,11 @@ IZI, календарь выплат, оценка фиксированных п
 В руководстве указаны границы каждого этапа. Чекбоксы выше относятся к полным
 модулям, включая задачи за пределами этого первого сценария.
 
+[Календарь портфеля IZI](docs/IZI_PORTFOLIO.md) использует фактическое
+количество бумаг и НКД. Он сверяет части выгрузки событий с итогами
+портфеля и графиками выпусков, показывает расхождения и распределение
+поступлений. Для просмотра выпусков вне портфеля достаточно карточек.
+
 Sprint 01.3 Complete: Quality gate passed. 9 automated tests implemented. Ruff and Pytest configured. Editable install verified.
 
 **Sprint 02.1 Complete:** Financial Mathematics module finalized. 210 automated tests passed. Ruff and Pytest configured. Editable install verified.

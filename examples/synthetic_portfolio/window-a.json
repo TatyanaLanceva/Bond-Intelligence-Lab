@@ -1,0 +1,11 @@
+{
+  "synthetic": true,
+  "events_future": {
+    "count": 2,
+    "totals": {"coupons": 30.75, "amortizations": 150},
+    "items": [
+      {"uid": "DEMO-A:moex", "date": "2031-02-28", "type": "coupon", "cnt": 3, "v_pc": 10.25, "s_pc": 30.75, "future": true},
+      {"uid": "DEMO-A:moex", "date": "2031-03-01", "type": "amortization", "cnt": 3, "v_pc": 50, "s_pc": 150, "future": true}
+    ]
+  }
+}

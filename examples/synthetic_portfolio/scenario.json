@@ -1,0 +1,10 @@
+{
+  "start_month": "2031-01",
+  "end_month": "2031-12",
+  "monthly_goal": 2,
+  "entries": [
+    {"date": "2031-03-10", "kind": "reserve", "amount": 3},
+    {"date": "2031-04-15", "kind": "fee", "amount": 1},
+    {"date": "2031-10-01", "kind": "tax", "amount": 3}
+  ]
+}
