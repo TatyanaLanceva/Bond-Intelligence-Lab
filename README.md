@@ -105,6 +105,11 @@ The local Bronze/Silver orchestration example is documented in
 The current-quote Bronze format is documented in
 [ISS_QUOTE_BRONZE_STORAGE.md](docs/ISS_QUOTE_BRONZE_STORAGE.md).
 
+[Рыночная выгрузка](docs/MARKET_EXPORT.md) проверяет покрытие списка
+наблюдения по пяти сессиям и готовит локальный пакет CSV с манифестом.
+Пакет подходит для ручной передачи на закрытый Google Диск.
+Команда очистки показывает предварительный список по сроку хранения.
+
 Current-quote orchestration also supports an explicitly confirmed local Bronze
 snapshot. The exact response bytes are stored in an immutable `response.bin`
 archive; no unapproved intraday-to-Silver mapping is performed.
