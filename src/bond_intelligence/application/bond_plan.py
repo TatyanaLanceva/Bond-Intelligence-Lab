@@ -1,9 +1,11 @@
 """Gross fixed cash-flow calendars and yield sensitivity by currency."""
 
 from collections import defaultdict
+from datetime import date
 from decimal import Decimal, localcontext
 from typing import Any
 
+from bond_intelligence.application.payment_calendar import Payment, payment_calendar
 from bond_intelligence.domain.bond_schedule import BondScheduleEventType
 from bond_intelligence.domain.bond_valuation import BondValuation, value_bond
 from bond_intelligence.domain.cashflows import CashFlow
@@ -17,30 +19,35 @@ def _zeroes() -> dict[str, Decimal]:
     return dict.fromkeys(_CATEGORIES, Decimal(0))
 
 
-def _calendar(positions: list[PlannedPosition]) -> dict[str, Any]:
+def summarize_payments(
+    calendar: tuple[Payment, ...], maturities: dict[str, date], currency: str
+) -> dict[str, Any]:
+    """Total only known future cash amounts within one currency."""
     totals = _zeroes()
     months = defaultdict(_zeroes)
     payments = []
-    for position in positions:
-        for event in position.events:
-            when = event.event_date.isoformat()
-            if event.event_type is BondScheduleEventType.COUPON:
-                category = "coupon"
-            elif event.event_date == position.maturity:
-                category = "redemption"
-            else:
-                category = "amortization"
-            amount = event.amount * position.quantity
-            totals[category] += amount
-            months[when[:7]][category] += amount
-            payments.append(
-                {
-                    "date": when,
-                    "secid": position.secid,
-                    "category": category,
-                    "amount": str(amount),
-                }
-            )
+    for payment in calendar:
+        event = payment.event
+        amount = payment.gross
+        if amount is None or event.amount_currency != currency:
+            raise ValueError("Missing amount or mixed currencies in payment calendar")
+        when = event.event_date.isoformat()
+        if event.event_type is BondScheduleEventType.COUPON:
+            category = "coupon"
+        elif event.event_date == maturities[event.secid]:
+            category = "redemption"
+        else:
+            category = "amortization"
+        totals[category] += amount
+        months[when[:7]][category] += amount
+        payments.append(
+            {
+                "date": when,
+                "secid": event.secid,
+                "category": category,
+                "amount": str(amount),
+            }
+        )
     return {
         **{key: str(value) for key, value in totals.items()},
         "payments": sorted(
@@ -51,6 +58,17 @@ def _calendar(positions: list[PlannedPosition]) -> dict[str, Any]:
             for month, amounts in sorted(months.items())
         ],
     }
+
+
+def _calendar(positions: list[PlannedPosition]) -> dict[str, Any]:
+    maturities = {pos.secid: pos.maturity for pos in positions}
+    calendar = payment_calendar(
+        (event for pos in positions for event in pos.events),
+        {pos.secid: pos.quantity for pos in positions},
+        positions[0].settlement,
+        max(maturities.values()),
+    )
+    return summarize_payments(calendar, maturities, positions[0].currency)
 
 
 def _price(position: PlannedPosition, shock_bps: int) -> BondValuation:
