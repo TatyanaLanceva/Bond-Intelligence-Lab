@@ -1,0 +1,37 @@
+{
+  "plan": {
+    "columns": ["VERSION", "KIND", "RETRIEVED_AT", "SETTLEMENT", "CURRENCY", "FULL_FIXED_SCHEDULE_PER_BOND"],
+    "data": [["1", "synthetic", "2027-01-15T10:00:00+03:00", "2027-01-15", "RUB", true]]
+  },
+  "positions": {
+    "columns": ["SECID", "QUANTITY", "MATURITY", "OUTSTANDING", "CLEAN_PRICE_PCT", "ACCRUED", "COUPON_COUNT"],
+    "data": [
+      ["DEMO-A", 10, "2028-01-15", 1000, 98.5, 6.25, 4],
+      ["DEMO-B", 12, "2027-10-15", 500, 101, 2.5, 3]
+    ]
+  },
+  "coupons": {
+    "columns": ["SECID", "COUPONDATE", "VALUE", "CURRENCY"],
+    "data": [
+      ["DEMO-A", "2027-04-15", 30, "RUB"],
+      ["DEMO-A", "2027-07-15", 30, "RUB"],
+      ["DEMO-A", "2027-10-15", 30, "RUB"],
+      ["DEMO-A", "2028-01-15", 30, "RUB"],
+      ["DEMO-B", "2027-04-15", 15, "RUB"],
+      ["DEMO-B", "2027-07-15", 15, "RUB"],
+      ["DEMO-B", "2027-10-15", 9, "RUB"]
+    ]
+  },
+  "amortizations": {
+    "columns": ["SECID", "AMORTDATE", "VALUE", "CURRENCY"],
+    "data": [
+      ["DEMO-A", "2028-01-15", 1000, "RUB"],
+      ["DEMO-B", "2027-07-15", 200, "RUB"],
+      ["DEMO-B", "2027-10-15", 300, "RUB"]
+    ]
+  },
+  "offers": {
+    "columns": ["SECID", "OFFERDATE", "VALUE", "CURRENCY"],
+    "data": []
+  }
+}
