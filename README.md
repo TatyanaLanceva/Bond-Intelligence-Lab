@@ -66,7 +66,9 @@ Data collection and usage must comply with the applicable source terms and licen
 
 ## Privacy and Security
 
-This public repository is intended for reusable source code, documentation, and synthetic test data.
+This public repository is intended for reusable source code, documentation, and
+synthetic fixtures. Authorized live collection is an explicitly gated local
+operation; live responses and private financial data are not committed here.
 
 Personal investment policies, portfolio holdings, transaction records, credentials, and private financial datasets must remain outside the public repository.
 
@@ -92,15 +94,52 @@ Sprint 01.3 Complete: Quality gate passed. 9 automated tests implemented. Ruff a
 
 **Sprint 02.1 Complete:** Financial Mathematics module finalized. 210 automated tests passed. Ruff and Pytest configured. Editable install verified.
 
-**Sprint 03.1B Complete:** Synthetic ISS parsing, guarded HTTPS transport,
-offline pagination, Bronze storage, Bronze-to-Silver mapping, Silver quality
-profiling and atomic local Silver storage are implemented. Real market-source
-permissions remain unconfirmed, so no live collection is enabled.
+**Sprint 03.1B Complete:** ISS parsing, guarded HTTPS transport, offline
+pagination, Bronze storage, Bronze-to-Silver mapping, Silver quality profiling
+and atomic local Silver storage are implemented. The MOEX ISS adapter supports
+an explicitly confirmed manual history and current-quote probe; public tests
+and CI remain offline.
+
+The local Bronze/Silver orchestration example is documented in
+[BOND_DATA_COLLECTOR.md](docs/BOND_DATA_COLLECTOR.md).
+The current-quote Bronze format is documented in
+[ISS_QUOTE_BRONZE_STORAGE.md](docs/ISS_QUOTE_BRONZE_STORAGE.md).
+
+Current-quote orchestration also supports an explicitly confirmed local Bronze
+snapshot. The exact response bytes are stored in an immutable `response.bin`
+archive; no unapproved intraday-to-Silver mapping is performed.
+
+An explicitly confirmed, bounded reference probe can list candidate bond SECIDs
+from the MOEX `securities` block. It does not infer activity or financial
+semantics; see [MOEX_REFERENCE_DISCOVERY.md](docs/MOEX_REFERENCE_DISCOVERY.md).
+
+The [offline bond report](docs/OFFLINE_ARCHIVE_ANALYSIS.md) checks current
+quotes and replays Bronze history against Silver. Use `--format brief` for
+a local summary or repeat `--pair` for multiple instruments. The report
+distinguishes recorded transport settings from unknown legacy origins.
 
 **Sprint 03.1C Initial Slice:** A deterministic Gold activity projection is
 implemented for normalized Silver datasets. It reports observation and trading
 status counts without filling missing values, mixing units or assigning an
-investment score.
+investment score. The latest-session projection preserves missing values
+on the last observed date for each security and board.
+
+**Sprint 03.1B.4 Offline quote slice:** A board-aware synthetic ISS quote mapper
+and immutable `BondQuoteSnapshot` are implemented. They align
+`securities`/`marketdata`/`marketdata_yields` by `SECID` + `BOARDID`, preserve
+unknowns and explicit zeroes, and never enable network access. Real source
+permission, current provider schema and live collection remain unconfirmed.
+
+**Sprint 03.1B.5 Offline bondization slice:** Synthetic `coupons`,
+`amortizations` and `offers` can be mapped into immutable schedule events with
+duplicate-page suppression, explicit `0000-00-00` offer-date handling and
+optional amortization-total checks. No provider calls or real market fixtures
+are included.
+
+**Candidate IZI paper source:** An offline URL profile and synthetic JSON
+mapper are implemented for the documented `paper` card shape. No live IZI or
+MOEX request is enabled; source rights and field semantics remain unconfirmed.
+See [the IZI source note](docs/IZI_PAPER_SOURCE.md).
 
 Implemented financial functions:
 - CashFlow: Cash flow modeling with dated transactions

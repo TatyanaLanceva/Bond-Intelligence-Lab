@@ -5,9 +5,10 @@
 ## Scope and evidence
 
 This note compares public documentation and source code of existing clients. No
-market-data endpoint was called and no live response was downloaded. The
-project remains synthetic-data-only until source permissions, current schema,
-retention and redistribution terms are separately confirmed.
+market-data endpoint was called while preparing this document. Public tests and
+CI remain synthetic; an explicitly confirmed local live probe is available for
+MOEX ISS, subject to current source permissions, schema, retention and
+redistribution terms.
 
 The official references recorded in the source registry remain the authority:
 
@@ -15,6 +16,9 @@ The official references recorded in the source registry remain the authority:
 - [MOEX developer manual](https://fs.moex.com/files/6523);
 - [MOEX usage conditions](https://www.moex.com/a2193);
 - [MOEX data policy](https://www.moex.com/ru/datapolicy).
+- Candidate IZI paper-card profile: [source note](IZI_PAPER_SOURCE.md). The
+  supplied URL shape is technical evidence only, not provider documentation or
+  permission to collect data.
 
 The software license of a client library is separate from the rights to use,
 store or redistribute exchange data.
@@ -30,6 +34,7 @@ store or redistribute exchange data.
 | [aiomoexalgo](https://github.com/complicat9d/aiomoexalgo) | Sync/async clients, WebSocket support, bearer-token routing, Pydantic response validation and typed ISS/ALGOPACK models. MIT, Python >=3.12. | Requires third-party dependencies and a token for protected data. Its documentation itself records MOEX quirks: HTML error pages can arrive with HTTP 200 and token validity cannot be established from status codes alone. It still does not replace our permission evidence, raw-byte capture or Bronze storage. |
 | [Fiss](https://github.com/Kataane/Fiss) | .NET client with strict typed requests, cursor iteration and a Passport client that refreshes authentication. MIT. | It is a useful design reference for typed cursors and Passport renewal, but it is not a Python dependency and does not decide data licensing. |
 | [Finam Trade API](https://github.com/FinamWeb/finam-trade-api) / [Tinkoff Invest](https://github.com/Tinkoff/invest-python) | Authenticated broker APIs with historical data and, in some cases, order and streaming capabilities. | They require account secrets and account-level market-data rights. They are execution-oriented integrations, not a neutral public market-data source, and must remain outside the public repository and synthetic test suite. |
+| IZI Invest paper-card endpoint | Candidate single-card URL shape for an ISIN or ticker; the project has an offline URL builder and mapper only. | No official schema, field units, YTM availability, license, rate limit or automated-collection permission is confirmed. The website history route is not integrated. |
 
 ## Information worth reusing
 
@@ -96,12 +101,26 @@ committed, logged or placed in a chat transcript.
 3. Reuse third-party projects as documentation and semantic references:
    endpoint shapes, bondization fields, cursor edge cases, Passport renewal
    ideas and MOEX HTML-200 failure handling.
-4. If a real source is authorized later, add a source profile that records the
-   exact endpoint, evidence of permission, subscription/APIKEY scope, delay,
-   allowed fields, retention and redistribution rules. Only then enable the
-   transport for that endpoint.
+4. For a real source, keep a source profile that records the exact endpoint,
+   evidence of permission, subscription/APIKEY scope, delay, allowed fields,
+   retention and redistribution rules. Enable the transport only through the
+   explicit local confirmation gate; never from CI or an untrusted input.
 5. Prefer an official subscribed MOEX product for a future real-time/complete
    dataset. Use broker APIs only in a separately isolated, credentialed adapter;
    they are not a replacement for the analytical source contract.
 
-No provider is approved by this research for live collection yet.
+This research does not itself approve a provider. The live gate records caller
+confirmation; it does not validate a contract, license, quota or redistribution
+right on the caller's behalf.
+
+
+The follow-up [MOEX bond schema study](MOEX_BOND_SCHEMA_STUDY.md) records the
+candidate ISS routes, bond field groups, synthetic contract and the checks that
+must be completed before a provider-specific mapper is enabled.
+
+The [GitHub MOEX project survey](GITHUB_MOEX_PROJECT_SURVEY.md) adds a review
+of open-source ISS/bond clients, their licenses, pagination and board-handling
+trade-offs, and the pieces that can be used only as semantic references. The
+[deep code-reuse research](GITHUB_CODE_REUSE_RESEARCH.md) records the audited
+files, license obligations, unsafe transport patterns and the offline work
+that can proceed before source permission is confirmed.

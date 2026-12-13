@@ -132,7 +132,12 @@ def _read_body(response: HTTPResponse, limit: int) -> bytes:
 
 
 class IssHttpTransport:
-    """Callable HTTPS adapter with injectable connection factory and sleeper."""
+    """HTTPS adapter with injectable connection factory and sleeper.
+
+    Calling the instance fetches one cursor page and appends ``start``.  The
+    ``fetch_once`` method fetches the configured endpoint without adding a
+    pagination parameter, which is used by non-paginated quote endpoints.
+    """
 
     def __init__(
         self,
@@ -189,16 +194,27 @@ class IssHttpTransport:
         self._wait = wait
 
     def __call__(self, start: int) -> bytes:
+        if type(start) is not int or start < 0:
+            raise ValueError("start must be a nonnegative integer")
+        return self._fetch(start)
+
+    def fetch_once(self) -> bytes:
+        """Fetch the configured endpoint without adding ``start``."""
+
+        return self._fetch(None)
+
+    def _fetch(self, start: int | None) -> bytes:
         if (
             not isinstance(self._permission, SourcePermission)
             or self._permission.endpoint != self._endpoint
         ):
             raise HttpTransportError("Source permission must match the HTTPS endpoint")
-        if type(start) is not int or start < 0:
-            raise ValueError("start must be a nonnegative integer")
 
         policy = self._policy
-        target = f"{self._path}?{urlencode([*self._query, ('start', start)])}"
+        query = self._query if start is None else [*self._query, ("start", start)]
+        target = self._path
+        if query:
+            target = f"{target}?{urlencode(query)}"
         try:
             context = self._tls_context_factory()
         except Exception as exc:

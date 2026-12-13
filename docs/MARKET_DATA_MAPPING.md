@@ -1,9 +1,10 @@
 # Daily market mapping — Sprint 03.1B.2
 
-Offline mapping of synthetic compact history rows into existing
-DailyMarketSession and SourceMetadata models. The field names below are
-candidate names, not verification of an actual MOEX dataset. There is no
-network client, database, authorized live collection or cloud export.
+Mapping of compact history rows into existing DailyMarketSession and
+SourceMetadata models. Public fixtures remain synthetic. The field names below
+are candidate names, not verification of an actual MOEX dataset. This mapper
+does not open a network connection, persist data or grant source permission;
+the provider-gated live adapter is a separate layer.
 
 ## Contract
 
