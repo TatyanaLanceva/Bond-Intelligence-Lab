@@ -120,6 +120,10 @@ An explicitly confirmed, bounded reference probe can list candidate bond SECIDs
 from the MOEX `securities` block. It does not infer activity or financial
 semantics; see [MOEX_REFERENCE_DISCOVERY.md](docs/MOEX_REFERENCE_DISCOVERY.md).
 
+[Локальный справочник](docs/BOND_MARKET_CATALOG.md) объединяет переданные
+страницы MOEX и карточки IZI по выпускам. Он показывает наличие карточек,
+сверяет ISIN и сохраняет версии отчёта в SQLite.
+
 The [offline bond report](docs/OFFLINE_ARCHIVE_ANALYSIS.md) checks current
 quotes and replays Bronze history against Silver. Use `--format brief` for
 a local summary or repeat `--pair` for multiple instruments. The report
