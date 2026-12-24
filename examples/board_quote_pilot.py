@@ -143,7 +143,9 @@ def inspect_board(payload, *, board, retrieved_at):
     }
 
 
-def run_board(root, board, evidence, *, transport_factory=MoexIssTransport):
+def run_board(
+    root, board, evidence, *, transport_factory=MoexIssTransport, compress_report=False
+):
     """One bounded fetch, preserving the original response outside Git."""
     if board not in BOARDS:
         raise ValueError("unsupported pilot board")
@@ -184,7 +186,8 @@ def run_board(root, board, evidence, *, transport_factory=MoexIssTransport):
         retrieved_at=retrieved.isoformat(),
         finished_at=datetime.now(timezone.utc).isoformat(),
     )
-    target = root / "reports" / f"board-{board}-{uuid4().hex}.json"
+    suffix = ".json.gz" if compress_report else ".json"
+    target = root / "reports" / f"board-{board}-{uuid4().hex}{suffix}"
     _write_json_atomic(target, report)
     return target, report
 
