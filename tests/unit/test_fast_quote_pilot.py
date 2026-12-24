@@ -33,9 +33,7 @@ def payload(secid="SYNTH", board="TQOB", *, last=101.25):
 
 
 def inspect(raw):
-    return pilot.inspect_quote(
-        raw, secid="SYNTH", board="TQOB", retrieved_at=NOW
-    )
+    return pilot.inspect_quote(raw, secid="SYNTH", board="TQOB", retrieved_at=NOW)
 
 
 def test_values_are_raw_and_time_is_not_inferred():
@@ -112,12 +110,9 @@ def test_partial_failure_does_not_stop_later_pair(tmp_path):
     collector = FakeCollector(tmp_path)
     pauses = []
     requests = [
-        BondCurrentQuoteRequest(secid, "TQOB")
-        for secid in ("FIRST", "FAIL", "LAST")
+        BondCurrentQuoteRequest(secid, "TQOB") for secid in ("FIRST", "FAIL", "LAST")
     ]
-    path, report = pilot.run_pilot(
-        tmp_path, requests, collector, pause=pauses.append
-    )
+    path, report = pilot.run_pilot(tmp_path, requests, collector, pause=pauses.append)
     assert collector.calls == ["FIRST", "FAIL", "LAST"]
     assert pauses == [1, 1]
     assert report["status"] == "PARTIAL_OR_FAILED"
@@ -128,9 +123,7 @@ def test_partial_failure_does_not_stop_later_pair(tmp_path):
     ]
     assert report["rows"][1]["error_type"] == "TimeoutError"
     assert json.loads(path.read_text()) == report
-    second, _ = pilot.run_pilot(
-        tmp_path, requests[:1], collector, pause=pauses.append
-    )
+    second, _ = pilot.run_pilot(tmp_path, requests[:1], collector, pause=pauses.append)
     assert second != path and path.exists()
 
 
