@@ -23,6 +23,7 @@ from ...domain.source_metadata import SourceMetadata
 
 _FORMAT_VERSION = 1
 _COMPRESSED_VERSION = 2
+_SUPPORTED_VERSIONS = (_FORMAT_VERSION, _COMPRESSED_VERSION)
 _MAX_COMPRESSED_PAYLOAD_BYTES = 4 * 1024 * 1024
 _MANIFEST = "manifest.json"
 _RESPONSE = "response.bin"
@@ -201,10 +202,7 @@ def load_quote_snapshot(
                 not isinstance(manifest, dict)
                 or set(manifest) != {"format_version", "source", "response"}
                 or type(manifest["format_version"]) is not int
-                or manifest["format_version"] not in (
-                    _FORMAT_VERSION,
-                    _COMPRESSED_VERSION,
-                )
+                or manifest["format_version"] not in _SUPPORTED_VERSIONS
             ):
                 raise QuoteBronzeStorageError("Invalid current-quote manifest")
 
