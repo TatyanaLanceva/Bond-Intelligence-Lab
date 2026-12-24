@@ -9,6 +9,7 @@ import pytest
 from examples import board_quote_cycle as cycle
 from examples.board_quote_pilot import run_board
 from examples.board_quote_storage_audit import measure_cycle
+from examples.bond_data_collector import _read_report_bytes, _write_json_atomic
 
 NOW = datetime(2026, 1, 3, 10, 7, tzinfo=timezone.utc)
 
@@ -19,7 +20,7 @@ def sufficient_disk(monkeypatch):
 
 
 def collector(calls, *, fail=None):
-    def collect(root, board, evidence):
+    def collect(root, board, evidence, *, compress_report=False):
         calls.append(board)
         if board == fail:
             raise TimeoutError("synthetic transport error")
@@ -44,7 +45,13 @@ def collector(calls, *, fail=None):
                     }
                 ).encode()
 
-        return run_board(root, board, evidence, transport_factory=Transport)
+        return run_board(
+            root,
+            board,
+            evidence,
+            transport_factory=Transport,
+            compress_report=compress_report,
+        )
 
     return collect
 
@@ -193,3 +200,45 @@ def test_storage_audit_rejects_modified_stage(tmp_path):
     stage.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="stage differs"):
         measure_cycle(tmp_path, target.name)
+
+
+def test_compressed_cycle_is_verified_without_rewriting(tmp_path):
+    target, journal = cycle.run_cycle(
+        tmp_path,
+        "fixture",
+        collect=collector([]),
+        pause=lambda _: None,
+        now=NOW,
+        compress_reports=True,
+    )
+    assert journal["status"] == "OBSERVED_PAIR"
+    assert target.suffix == ".json"
+    assert journal["stage"].endswith(".json.gz")
+    assert all(
+        entry["report"].endswith(".json.gz")
+        for entry in journal["boards"].values()
+    )
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    result = measure_cycle(tmp_path, target.name)
+    assert result["status"] == "VERIFIED_MEASUREMENT"
+    assert result["total_actual_bytes"] == sum(map(len, before.values()))
+    assert result["stage"]["actual_bytes"] < result["stage"]["decoded_bytes"]
+    assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
+
+
+def test_compressed_report_matches_plain_json(tmp_path):
+    data = {"rows": ["synthetic"] * 100}
+    _write_json_atomic(tmp_path / "plain.json", data)
+    _write_json_atomic(tmp_path / "compressed.json.gz", data)
+    assert _read_report_bytes(tmp_path, "plain.json") == _read_report_bytes(
+        tmp_path, "compressed.json.gz"
+    )
+
+
+def test_compressed_reader_blocks_oversized_decoded_report(tmp_path, monkeypatch):
+    from examples import bond_data_collector
+
+    _write_json_atomic(tmp_path / "big.json.gz", {"rows": ["x" * 10000]})
+    monkeypatch.setattr(bond_data_collector, "_MAX_REPORT_BYTES", 1000)
+    with pytest.raises(ValueError, match="decoded size"):
+        _read_report_bytes(tmp_path, "big.json.gz")
