@@ -60,7 +60,9 @@ def _slot(now):
     )
 
 
-def run_cycle(root, evidence, *, collect=run_board, pause=sleep, now=None):
+def run_cycle(
+    root, evidence, *, collect=run_board, pause=sleep, now=None, compress_reports=False
+):
     """Keep each board independently; stage only two verified observations."""
     if not isinstance(evidence, str) or not evidence.strip():
         raise ValueError("permission evidence is required")
@@ -76,8 +78,10 @@ def run_cycle(root, evidence, *, collect=run_board, pause=sleep, now=None):
         target = folder / f"cycle-{slot}.json"
         if target.exists():
             raise ValueError("cycle slot already attempted; no automatic retry")
-        stage_path = folder / f"cycle-stage-{slot}.json"
-        if stage_path.exists():
+        plain_stage = folder / f"cycle-stage-{slot}.json"
+        gzip_stage = folder / f"cycle-stage-{slot}.json.gz"
+        stage_path = gzip_stage if compress_reports else plain_stage
+        if plain_stage.exists() or gzip_stage.exists():
             raise ValueError("cycle stage already exists")
         _preflight(folder, started)
         journal = {
@@ -97,7 +101,10 @@ def run_cycle(root, evidence, *, collect=run_board, pause=sleep, now=None):
                 pause(1)
             entry = {"status": "ERROR"}
             try:
-                path, observed = collect(root, board, evidence)
+                if compress_reports:
+                    path, observed = collect(root, board, evidence, compress_report=True)
+                else:
+                    path, observed = collect(root, board, evidence)
                 entry["report"] = path.name
                 entry["response_bytes"] = observed["response_bytes"]
                 entry["status"] = observed["status"]
@@ -142,6 +149,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--confirm-live", action="store_true")
+    parser.add_argument("--compress-reports", action="store_true")
     args = parser.parse_args()
     evidence = os.getenv("MOEX_ISS_PERMISSION_EVIDENCE", "").strip()
     if (
@@ -151,7 +159,9 @@ def main():
     ):
         parser.error("live access requires explicit confirmation and evidence")
     try:
-        target, journal = run_cycle(args.root, evidence)
+        target, journal = run_cycle(
+            args.root, evidence, compress_reports=args.compress_reports
+        )
     except EXPECTED_ERRORS as exc:
         parser.exit(1, f"cycle not completed: {type(exc).__name__}: {exc}\n")
     print(
