@@ -25,13 +25,32 @@ from examples.bond_data_collector import (
 )
 
 MARKET_FIELDS = (
-    "LAST", "BID", "OFFER", "ASK", "MARKETPRICE", "PREVPRICE",
-    "YIELD", "DURATION", "NUMTRADES", "VOLTODAY", "VALTODAY",
-    "TIME", "UPDATETIME", "SYSTIME", "TRADEDATE", "TRADINGSTATUS",
+    "LAST",
+    "BID",
+    "OFFER",
+    "ASK",
+    "MARKETPRICE",
+    "PREVPRICE",
+    "YIELD",
+    "DURATION",
+    "NUMTRADES",
+    "VOLTODAY",
+    "VALTODAY",
+    "TIME",
+    "UPDATETIME",
+    "SYSTIME",
+    "TRADEDATE",
+    "TRADINGSTATUS",
 )
 SECURITY_FIELDS = (
-    "ISIN", "FACEVALUE", "FACEUNIT", "CURRENCYID", "ACCINT",
-    "PREVPRICE", "PREVWAPRICE", "LOTSIZE",
+    "ISIN",
+    "FACEVALUE",
+    "FACEUNIT",
+    "CURRENCYID",
+    "ACCINT",
+    "PREVPRICE",
+    "PREVWAPRICE",
+    "LOTSIZE",
 )
 YIELD_FIELDS = ("YIELD", "EFFECTIVEYIELD", "DURATION", "TRADEDATE", "SYSTIME")
 
@@ -41,7 +60,8 @@ def _matching_row(table, secid, board):
     if table is None:
         return None
     exact = [
-        row for row in table.rows
+        row
+        for row in table.rows
         if row.get("SECID") == secid and row.get("BOARDID") == board
     ]
     if len(exact) > 1:
@@ -130,9 +150,11 @@ def run_pilot(root, requests, collector, *, pause=sleep):
         "started_at": started.isoformat(),
         "finished_at": datetime.now(timezone.utc).isoformat(),
         "scope": "requested_pairs_only",
-        "status": "OBSERVED" if all(
-            row["status"] == "OBSERVED" for row in rows
-        ) else "PARTIAL_OR_FAILED",
+        "status": (
+            "OBSERVED"
+            if all(row["status"] == "OBSERVED" for row in rows)
+            else "PARTIAL_OR_FAILED"
+        ),
         "rows": rows,
     }
     target = root / "reports" / f"pilot-{uuid4().hex}.json"
