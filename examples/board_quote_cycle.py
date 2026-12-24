@@ -102,7 +102,9 @@ def run_cycle(
             entry = {"status": "ERROR"}
             try:
                 if compress_reports:
-                    path, observed = collect(root, board, evidence, compress_report=True)
+                    path, observed = collect(
+                        root, board, evidence, compress_report=True
+                    )
                 else:
                     path, observed = collect(root, board, evidence)
                 entry["report"] = path.name
