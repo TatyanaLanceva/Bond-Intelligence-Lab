@@ -8,6 +8,7 @@ import pytest
 
 from examples import board_quote_cycle as cycle
 from examples.board_quote_pilot import run_board
+from examples.board_quote_storage_audit import measure_cycle
 
 NOW = datetime(2026, 1, 3, 10, 7, tzinfo=timezone.utc)
 
@@ -164,3 +165,32 @@ def test_board_skew_preserves_archives_without_stage(tmp_path, monkeypatch):
     assert journal["stage"] is None
     assert len(list((tmp_path / "bronze").glob("*.zip"))) == 2
     assert not list(target.parent.glob("cycle-stage-*.json"))
+
+
+def test_storage_audit_verifies_and_never_rewrites(tmp_path):
+    target, journal = cycle.run_cycle(
+        tmp_path, "fixture", collect=collector([]), pause=lambda _: None, now=NOW
+    )
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    result = measure_cycle(tmp_path, target.name)
+    assert result["status"] == "VERIFIED_MEASUREMENT"
+    assert result["total_actual_bytes"] == sum(map(len, before.values()))
+    assert result["bronze_actual_bytes"] > 0
+    assert result["derived_gzip_candidate_bytes"] > 0
+    assert result["boards"]["TQOB"]["raw_response_bytes"] == (
+        journal["boards"]["TQOB"]["response_bytes"]
+    )
+    assert result["coverage"] == "UNKNOWN"
+    assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
+
+
+def test_storage_audit_rejects_modified_stage(tmp_path):
+    target, journal = cycle.run_cycle(
+        tmp_path, "fixture", collect=collector([]), pause=lambda _: None, now=NOW
+    )
+    stage = target.parent / journal["stage"]
+    data = json.loads(stage.read_text())
+    data["rows"][0]["purchase_admitted"] = True
+    stage.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="stage differs"):
+        measure_cycle(tmp_path, target.name)
