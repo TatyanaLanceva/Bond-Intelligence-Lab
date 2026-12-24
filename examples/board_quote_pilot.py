@@ -166,7 +166,7 @@ def run_board(root, board, evidence, *, transport_factory=MoexIssTransport):
         provenance=endpoint,
     )
     bronze = root / "bronze"
-    snapshot_id = save_quote_snapshot(bronze, payload, metadata)
+    snapshot_id = save_quote_snapshot(bronze, payload, metadata, compress=True)
     snapshot = load_quote_snapshot(bronze, snapshot_id)
     try:
         report = inspect_board(snapshot.payload, board=board, retrieved_at=retrieved)
