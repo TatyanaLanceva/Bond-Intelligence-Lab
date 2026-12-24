@@ -154,3 +154,26 @@ def test_live_gate(tmp_path, monkeypatch):
     with pytest.raises(SystemExit):
         pilot.main()
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("accrued, expected", [(None, None), (0, 0), (2.75, "2.75")])
+def test_accrued_interest_and_settlement_fields(accrued, expected):
+    document = json.loads(payload())
+    reference = document["securities"]
+    reference["columns"].extend(
+        ["ACCRUEDINT", "SETTLEDATE", "FACEVALUEONSETTLEDATE", "COUPONVALUE"]
+    )
+    reference["data"][0].extend([99, "2027-01-03", 9999, 99])
+    reference["data"][1].extend([accrued, "2027-01-04", 900, 12.5])
+    row = inspect(json.dumps(document).encode())
+    fields = row["securities"]
+    assert fields["ACCRUEDINT"] == expected
+    assert fields["ACCINT"] == "3.25"
+    assert fields["SETTLEDATE"] == "2027-01-04"
+    assert fields["FACEVALUEONSETTLEDATE"] == 900
+    assert fields["COUPONVALUE"] == "12.5"
+    assert row["semantics_confirmed"] is False
+
+
+def test_absent_accruedint_is_not_filled():
+    assert "ACCRUEDINT" not in inspect(payload())["securities"]
