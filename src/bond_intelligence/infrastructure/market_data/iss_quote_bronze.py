@@ -201,8 +201,10 @@ def load_quote_snapshot(
                 not isinstance(manifest, dict)
                 or set(manifest) != {"format_version", "source", "response"}
                 or type(manifest["format_version"]) is not int
-                or manifest["format_version"]
-                not in (_FORMAT_VERSION, _COMPRESSED_VERSION)
+                or manifest["format_version"] not in (
+                    _FORMAT_VERSION,
+                    _COMPRESSED_VERSION,
+                )
             ):
                 raise QuoteBronzeStorageError("Invalid current-quote manifest")
 
@@ -230,7 +232,9 @@ def load_quote_snapshot(
             ):
                 raise QuoteBronzeStorageError("Invalid compressed response member")
             if response_member.file_size != response["size"]:
-                raise QuoteBronzeStorageError("Current-quote response checksum mismatch")
+                raise QuoteBronzeStorageError(
+                    "Current-quote response checksum mismatch"
+                )
             metadata = _metadata_from_dict(manifest["source"])
             if version == _COMPRESSED_VERSION:
                 with archive.open(response_member) as stream:
