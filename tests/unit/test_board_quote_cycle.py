@@ -177,9 +177,8 @@ def test_storage_audit_verifies_and_never_rewrites(tmp_path):
     assert result["total_actual_bytes"] == sum(map(len, before.values()))
     assert result["bronze_actual_bytes"] > 0
     assert result["derived_gzip_candidate_bytes"] > 0
-    assert result["boards"]["TQOB"]["raw_response_bytes"] == (
-        journal["boards"]["TQOB"]["response_bytes"]
-    )
+    raw_size = journal["boards"]["TQOB"]["response_bytes"]
+    assert result["boards"]["TQOB"]["raw_response_bytes"] == raw_size
     assert result["coverage"] == "UNKNOWN"
     assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
 
