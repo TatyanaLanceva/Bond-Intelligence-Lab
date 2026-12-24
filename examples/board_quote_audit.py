@@ -13,6 +13,7 @@ from bond_intelligence.infrastructure.market_data.iss_quote_bronze import (
     load_quote_snapshot,
 )
 from examples.board_quote_pilot import BOARDS, inspect_board
+from examples.bond_data_collector import _read_report_bytes
 
 RUB_CODES = {"SUR", "RUB"}
 
@@ -135,9 +136,7 @@ def summarize(report):
 
 def load_verified_report(root, filename, board):
     """Rebuild the observation from its checksum-verified raw archive."""
-    if Path(filename).name != filename:
-        raise ValueError("use a report filename, not a path")
-    saved = json.loads((root / "reports" / filename).read_text(encoding="utf-8"))
+    saved = json.loads(_read_report_bytes(root / "reports", filename))
     snapshot = load_quote_snapshot(root / "bronze", saved["snapshot_id"])
     if (
         snapshot.metadata.source_id != "moex_iss"
