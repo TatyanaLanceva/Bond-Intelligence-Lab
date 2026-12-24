@@ -103,10 +103,7 @@ def inspect_board(payload, *, board, retrieved_at):
     truncated = any(
         block is not None
         and block["cursor"] is not None
-        and (
-            block["cursor"]["index"] != 0
-            or block["rows"] != block["cursor"]["total"]
-        )
+        and (block["cursor"]["index"] != 0 or block["rows"] != block["cursor"]["total"])
         for block in blocks.values()
     )
     rows = [
