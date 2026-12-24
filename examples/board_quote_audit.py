@@ -133,7 +133,7 @@ def summarize(report):
     }, set(isins)
 
 
-def audit_saved(root, filename, board):
+def load_verified_report(root, filename, board):
     """Rebuild the observation from its checksum-verified raw archive."""
     if Path(filename).name != filename:
         raise ValueError("use a report filename, not a path")
@@ -149,7 +149,12 @@ def audit_saved(root, filename, board):
     )
     if any(saved.get(key) != value for key, value in rebuilt.items()):
         raise ValueError("report differs from verified archive")
-    return summarize(rebuilt)
+    return {**rebuilt, "snapshot_id": saved["snapshot_id"]}
+
+
+def audit_saved(root, filename, board):
+    """Summarize a verified report."""
+    return summarize(load_verified_report(root, filename, board))
 
 
 def main():
