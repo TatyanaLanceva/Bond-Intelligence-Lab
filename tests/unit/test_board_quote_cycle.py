@@ -1,7 +1,8 @@
 """Offline integration of a bounded collection cycle with real Bronze storage."""
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -9,6 +10,11 @@ from examples import board_quote_cycle as cycle
 from examples.board_quote_pilot import run_board
 
 NOW = datetime(2026, 1, 3, 10, 7, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def sufficient_disk(monkeypatch):
+    monkeypatch.setattr(cycle, "disk_usage", lambda _: SimpleNamespace(free=2**40))
 
 
 def collector(calls, *, fail=None):
@@ -101,3 +107,60 @@ def test_permission_required(tmp_path):
     with pytest.raises(ValueError, match="permission"):
         cycle.run_cycle(tmp_path, "", collect=collector(calls), now=NOW)
     assert calls == []
+
+
+def prior_cycle(root, *, status="OBSERVED_PAIR", finished=None):
+    folder = root / "reports"
+    folder.mkdir(exist_ok=True)
+    data = {
+        "status": status,
+        "started_at": (NOW - timedelta(minutes=30)).isoformat(),
+        "finished_at": (finished or NOW - timedelta(seconds=1)).isoformat(),
+    }
+    (folder / "cycle-20260103T0945Z.json").write_text(json.dumps(data))
+
+
+def test_low_disk_blocks_requests(tmp_path, monkeypatch):
+    monkeypatch.setattr(cycle, "disk_usage", lambda _: SimpleNamespace(free=0))
+    calls = []
+    with pytest.raises(ValueError, match="free disk"):
+        cycle.run_cycle(tmp_path, "fixture", collect=collector(calls), now=NOW)
+    assert calls == []
+
+
+@pytest.mark.parametrize("seconds", [1, 899])
+def test_interval_blocks_request_across_slots(tmp_path, seconds):
+    prior_cycle(tmp_path, finished=NOW - timedelta(seconds=seconds))
+    calls = []
+    with pytest.raises(ValueError, match="interval"):
+        cycle.run_cycle(tmp_path, "fixture", collect=collector(calls), now=NOW)
+    assert calls == []
+
+
+def test_unfinished_cycle_blocks_requests(tmp_path):
+    prior_cycle(tmp_path, status="STARTED")
+    calls = []
+    with pytest.raises(ValueError, match="manual recovery"):
+        cycle.run_cycle(tmp_path, "fixture", collect=collector(calls), now=NOW)
+    assert calls == []
+
+
+def test_board_skew_preserves_archives_without_stage(tmp_path, monkeypatch):
+    actual_loader = cycle.load_verified_report
+
+    def loader(root, filename, board):
+        report = actual_loader(root, filename, board)
+        stamp = NOW if board == "TQOB" else NOW + timedelta(seconds=121)
+        return {**report, "retrieved_at": stamp.isoformat()}
+
+    monkeypatch.setattr(cycle, "load_verified_report", loader)
+    calls = []
+    target, journal = cycle.run_cycle(
+        tmp_path, "fixture", collect=collector(calls), pause=lambda _: None, now=NOW
+    )
+    assert journal["status"] == "PARTIAL_OR_FAILED"
+    assert journal["stage_error_reason"] == "BOARD_RETRIEVAL_SKEW"
+    assert journal["board_retrieval_skew_seconds"] == 121
+    assert journal["stage"] is None
+    assert len(list((tmp_path / "bronze").glob("*.zip"))) == 2
+    assert not list(target.parent.glob("cycle-stage-*.json"))
