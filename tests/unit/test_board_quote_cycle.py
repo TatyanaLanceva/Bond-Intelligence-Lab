@@ -214,10 +214,8 @@ def test_compressed_cycle_is_verified_without_rewriting(tmp_path):
     assert journal["status"] == "OBSERVED_PAIR"
     assert target.suffix == ".json"
     assert journal["stage"].endswith(".json.gz")
-    assert all(
-        entry["report"].endswith(".json.gz")
-        for entry in journal["boards"].values()
-    )
+    entries = journal["boards"].values()
+    assert all(entry["report"].endswith(".json.gz") for entry in entries)
     before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
     result = measure_cycle(tmp_path, target.name)
     assert result["status"] == "VERIFIED_MEASUREMENT"
