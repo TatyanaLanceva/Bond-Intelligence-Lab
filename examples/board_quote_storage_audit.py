@@ -96,7 +96,7 @@ def measure_cycle(root, filename):
     bronze_bytes = sum(item["bronze_actual_bytes"] for item in sizes.values())
     derived_bytes = sum(item["report"]["actual_bytes"] for item in sizes.values())
     derived_bytes += stage_size["actual_bytes"] + journal_size["actual_bytes"]
-    derived_gzip = sum(item["report"]["gzip_candidate_bytes"] for item in sizes.values())
+    derived_gzip = sum(v["report"]["gzip_candidate_bytes"] for v in sizes.values())
     derived_gzip += (
         stage_size["gzip_candidate_bytes"] + journal_size["gzip_candidate_bytes"]
     )
