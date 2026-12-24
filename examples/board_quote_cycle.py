@@ -7,6 +7,7 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
+from shutil import disk_usage
 from time import sleep
 
 from examples.board_quote_audit import load_verified_report
@@ -15,6 +16,39 @@ from examples.board_quote_stage import build_stage
 from examples.bond_data_collector import _LIVE_CONFIRMATION, _write_json_atomic
 
 EXPECTED_ERRORS = (ValueError, TypeError, OSError, KeyError)
+MIN_INTERVAL_SECONDS = 900
+MIN_FREE_BYTES = 1024**3
+MAX_BOARD_SKEW_SECONDS = 120
+
+
+def _timestamp(value):
+    result = datetime.fromisoformat(value)
+    if result.tzinfo is None or result.utcoffset() is None:
+        raise ValueError("timestamp must be timezone aware")
+    return result
+
+
+def _preflight(folder, started):
+    """Fail closed on storage, clock or an unfinished previous cycle."""
+    if disk_usage(folder).free < MIN_FREE_BYTES:
+        raise ValueError("insufficient free disk space for collection")
+    journals = sorted(folder.glob("cycle-????????T????Z.json"))
+    if not journals:
+        return
+    previous = json.loads(journals[-1].read_text(encoding="utf-8"))
+    if previous.get("status") not in ("OBSERVED_PAIR", "PARTIAL_OR_FAILED"):
+        raise ValueError("previous cycle requires manual recovery")
+    previous_start = _timestamp(previous["started_at"])
+    previous_finish = _timestamp(previous["finished_at"])
+    if previous_finish < previous_start:
+        raise ValueError("invalid previous cycle chronology")
+    if (started - previous_finish).total_seconds() < MIN_INTERVAL_SECONDS:
+        raise ValueError("minimum interval since previous cycle not elapsed")
+
+
+def _board_skew(reports):
+    timestamps = [_timestamp(report["retrieved_at"]) for report in reports]
+    return (max(timestamps) - min(timestamps)).total_seconds()
 
 
 def _slot(now):
@@ -45,6 +79,7 @@ def run_cycle(root, evidence, *, collect=run_board, pause=sleep, now=None):
         stage_path = folder / f"cycle-stage-{slot}.json"
         if stage_path.exists():
             raise ValueError("cycle stage already exists")
+        _preflight(folder, started)
         journal = {
             "schema_version": "iss-board-cycle-v1",
             "slot_utc": slot,
@@ -80,6 +115,10 @@ def run_cycle(root, evidence, *, collect=run_board, pause=sleep, now=None):
         journal["status"] = "PARTIAL_OR_FAILED"
         if len(reports) == len(BOARDS):
             try:
+                skew = _board_skew(reports)
+                journal["board_retrieval_skew_seconds"] = skew
+                if skew > MAX_BOARD_SKEW_SECONDS:
+                    raise ValueError("board retrieval skew exceeds limit")
                 dataset = build_stage(reports)
                 _write_json_atomic(stage_path, dataset)
                 journal["stage"] = stage_path.name
@@ -87,6 +126,11 @@ def run_cycle(root, evidence, *, collect=run_board, pause=sleep, now=None):
                 journal["status"] = "OBSERVED_PAIR"
             except EXPECTED_ERRORS as exc:
                 journal["stage_error_type"] = type(exc).__name__
+                if (
+                    journal.get("board_retrieval_skew_seconds", 0)
+                    > MAX_BOARD_SKEW_SECONDS
+                ):
+                    journal["stage_error_reason"] = "BOARD_RETRIEVAL_SKEW"
         journal["finished_at"] = datetime.now(timezone.utc).isoformat()
         _write_json_atomic(target, journal)
         return target, journal
