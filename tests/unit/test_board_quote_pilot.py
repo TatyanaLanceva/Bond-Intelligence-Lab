@@ -151,4 +151,11 @@ def test_private_root_rejects_repo_and_worktree(tmp_path):
     (repo / ".git").write_text("gitdir: synthetic")
     with pytest.raises(ValueError, match="outside all Git"):
         pilot._private_root(repo / "data")
+    with pytest.raises(ValueError, match="outside all Git"):
+        pilot.run_board(
+            repo / "data",
+            "TQOB",
+            "fixture",
+            transport_factory=lambda *a, **k: pytest.fail(),
+        )
     assert pilot._private_root(tmp_path / "private") == tmp_path / "private"

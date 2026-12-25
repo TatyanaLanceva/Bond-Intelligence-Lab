@@ -37,6 +37,8 @@ def test_explicit_weekend_window_ready_without_writes(tmp_path, local_setup):
     before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
     result = readiness(tmp_path, path, now=NOW)
     assert result["status"] == "READY"
+    assert result["window_start"] == "2030-01-05T09:00:00+00:00"
+    assert result["window_end"] == "2030-01-05T11:00:00+00:00"
     assert result["network_requests"] == 0
     assert result["schedule_installed"] is False
     assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
@@ -72,6 +74,8 @@ def test_attempted_slot_not_due(tmp_path, local_setup):
 def test_previous_interval_reuses_cycle_preflight(tmp_path, local_setup):
     folder, path, _ = local_setup
     previous = {
+        "schema_version": "iss-board-cycle-v1",
+        "slot_utc": "20300105T0945Z",
         "status": "OBSERVED_PAIR",
         "started_at": "2030-01-05T09:45:00+00:00",
         "finished_at": "2030-01-05T09:45:30+00:00",
@@ -80,6 +84,44 @@ def test_previous_interval_reuses_cycle_preflight(tmp_path, local_setup):
     result = readiness(tmp_path, path, now=NOW)
     assert result["status"] == "BLOCKED"
     assert "minimum interval" in result["detail"]
+
+
+def test_corrupt_previous_journal_blocks_readiness(tmp_path, local_setup):
+    folder, path, _ = local_setup
+    previous = folder / "cycle-20300105T0945Z.json"
+    previous.write_text("[]")
+    assert readiness(tmp_path, path, now=NOW)["status"] == "BLOCKED"
+    previous.write_text(
+        json.dumps(
+            {
+                "schema_version": "iss-board-cycle-v1",
+                "slot_utc": "20300105T0945Z",
+                "status": "OBSERVED_PAIR",
+                "started_at": "2030-01-05T08:00:00+00:00",
+                "finished_at": "2030-01-05T08:02:00+00:00",
+            }
+        )
+    )
+    result = readiness(tmp_path, path, now=NOW)
+    assert result["status"] == "BLOCKED"
+    assert "slot" in result["detail"]
+
+
+def test_calendar_rejects_duplicate_fields_and_git_paths(tmp_path, local_setup):
+    _, path, data = local_setup
+    path.write_text('{"windows":[],' + json.dumps(data)[1:])
+    with pytest.raises(ValueError, match="Duplicate JSON key"):
+        load_calendar(path)
+    (tmp_path / ".git").mkdir()
+    with pytest.raises(ValueError, match="outside all Git"):
+        load_calendar(path)
+
+
+def test_calendar_from_windows_powershell_utf8(local_setup):
+    _, path, data = local_setup
+    expected = load_calendar(path)
+    path.write_text(json.dumps(data), encoding="utf-8-sig")
+    assert load_calendar(path) == expected
 
 
 @pytest.mark.parametrize(

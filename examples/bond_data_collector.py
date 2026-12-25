@@ -40,6 +40,7 @@ from bond_intelligence.infrastructure.market_data.iss_http_transport import (
     SourcePermission,
 )
 from bond_intelligence.infrastructure.market_data.iss_mapper import MappingContext
+from bond_intelligence.infrastructure.market_data.iss_parser import _decode_json
 from bond_intelligence.infrastructure.market_data.iss_quote_bronze import (
     save_quote_snapshot,
 )
@@ -426,6 +427,17 @@ class BondDataCollector:
 
 
 _MAX_REPORT_BYTES = 64 * 1024 * 1024
+
+
+def _json_object(raw: bytes, *, allow_bom: bool = False) -> dict[str, Any]:
+    """Apply the same strict UTF-8, numeric and duplicate-key rules as ISS."""
+    if allow_bom:
+        # Windows PowerShell 5.1 writes a BOM for Set-Content -Encoding UTF8.
+        raw = raw.removeprefix(b"\xef\xbb\xbf")
+    data = _decode_json(raw)
+    if not isinstance(data, dict):
+        raise ValueError("expected a JSON object")
+    return data
 
 
 def _read_report_bytes(folder: Path, name: str) -> bytes:

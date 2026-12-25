@@ -6,18 +6,30 @@ import argparse
 import gzip
 import json
 import re
+from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from shutil import disk_usage
 from zlib import compress
 
-from bond_intelligence.infrastructure.market_data.iss_quote_bronze import (
-    load_quote_snapshot,
+from examples.board_quote_audit import verify_board_report
+from examples.board_quote_cycle import (
+    MAX_BOARD_SKEW_SECONDS,
+    board_skew,
+    cycle_times,
 )
-from examples.board_quote_audit import load_verified_report
-from examples.board_quote_cycle import _timestamp
 from examples.board_quote_pilot import BOARDS, _private_root
 from examples.board_quote_stage import build_stage
-from examples.bond_data_collector import _read_report_bytes
+from examples.bond_data_collector import _json_object, _read_report_bytes
+
+
+@dataclass(frozen=True)
+class VerifiedCycle:
+    """Keep the exact inputs used for the measurement together in memory."""
+
+    journal: dict
+    stage: dict
+    measurement: dict
 
 
 def _json_size(folder, name, raw):
@@ -30,18 +42,29 @@ def _json_size(folder, name, raw):
 
 def measure_cycle(root, filename):
     """Check journal, referenced reports and stage before measuring sizes."""
+    return load_verified_cycle(root, filename).measurement
+
+
+def load_verified_cycle(root, filename):
+    """Verify once so downstream reports never reopen unchecked files."""
     root = _private_root(Path(root))
     folder = root / "reports"
     if re.fullmatch(r"cycle-\d{8}T\d{4}Z\.json", filename) is None:
         raise ValueError("expected an exact cycle journal filename")
     journal_raw = _read_report_bytes(folder, filename)
-    journal = json.loads(journal_raw)
+    journal = _json_object(journal_raw)
     if journal.get("status") != "OBSERVED_PAIR":
         raise ValueError("expected an observed pair")
-    if set(journal["boards"]) != set(BOARDS):
+    if not isinstance(journal.get("boards"), dict) or set(journal["boards"]) != set(
+        BOARDS
+    ):
         raise ValueError("unexpected cycle boards")
-    if filename != f"cycle-{journal['slot_utc']}.json":
-        raise ValueError("journal slot differs from filename")
+    start, finish = cycle_times(journal, filename)
+    if (
+        journal.get("coverage") != "UNKNOWN"
+        or journal.get("executable_price") is not False
+    ):
+        raise ValueError("invalid cycle observation flags")
     plain_stage = f"cycle-stage-{journal['slot_utc']}.json"
     stage_name = journal.get("stage")
     if stage_name not in (plain_stage, plain_stage + ".gz"):
@@ -51,18 +74,21 @@ def measure_cycle(root, filename):
     snapshots = set()
     for board in BOARDS:
         entry = journal["boards"][board]
-        if entry.get("status") != "OBSERVED":
+        if not isinstance(entry, dict) or entry.get("status") != "OBSERVED":
             raise ValueError("board not observed")
         name = entry["report"]
         report_raw = _read_report_bytes(folder, name)
-        verified = load_verified_report(root, name, board)
+        verified, snapshot = verify_board_report(root, report_raw, board)
         identifier = verified["snapshot_id"]
         if identifier in snapshots or identifier != entry["snapshot_id"]:
             raise ValueError("snapshot reference mismatch")
-        if verified["status"] != "OBSERVED" or len(verified["rows"]) != entry["rows"]:
+        if (
+            verified["status"] != "OBSERVED"
+            or type(entry["rows"]) is not int
+            or len(verified["rows"]) != entry["rows"]
+        ):
             raise ValueError("board report mismatch")
         snapshots.add(identifier)
-        snapshot = load_quote_snapshot(root / "bronze", identifier)
         if len(snapshot.payload) != entry["response_bytes"]:
             raise ValueError("response size mismatch")
         archive = root / "bronze" / f"{identifier}.zip"
@@ -73,14 +99,18 @@ def measure_cycle(root, filename):
             "report": _json_size(folder, name, report_raw),
         }
         reports.append(verified)
+    skew = board_skew(reports, start, finish)
+    if skew > MAX_BOARD_SKEW_SECONDS:
+        raise ValueError("board retrieval skew exceeds limit")
+    # Early v1 journals did not record skew. Always recompute it from Bronze.
+    if "board_retrieval_skew_seconds" in journal:
+        stored = journal["board_retrieval_skew_seconds"]
+        if type(stored) not in (int, Decimal) or stored != Decimal(str(skew)):
+            raise ValueError("recorded board skew differs from Bronze")
     stage_raw = _read_report_bytes(folder, stage_name)
     rebuilt = build_stage(reports)
-    if json.loads(stage_raw) != rebuilt or journal["summary"] != rebuilt["summary"]:
+    if _json_object(stage_raw) != rebuilt or journal["summary"] != rebuilt["summary"]:
         raise ValueError("stage differs from verified inputs")
-    start = _timestamp(journal["started_at"])
-    finish = _timestamp(journal["finished_at"])
-    if finish < start:
-        raise ValueError("invalid cycle chronology")
     stage_size = _json_size(folder, stage_name, stage_raw)
     journal_size = _json_size(folder, filename, journal_raw)
     bronze_bytes = sum(item["bronze_actual_bytes"] for item in sizes.values())
@@ -90,7 +120,7 @@ def measure_cycle(root, filename):
     derived_gzip += (
         stage_size["gzip_candidate_bytes"] + journal_size["gzip_candidate_bytes"]
     )
-    return {
+    measurement = {
         "status": "VERIFIED_MEASUREMENT",
         "cycle_duration_seconds": (finish - start).total_seconds(),
         "boards": sizes,
@@ -103,6 +133,7 @@ def measure_cycle(root, filename):
         "free_bytes": disk_usage(folder).free,
         "coverage": "UNKNOWN",
     }
+    return VerifiedCycle(journal, rebuilt, measurement)
 
 
 def main():

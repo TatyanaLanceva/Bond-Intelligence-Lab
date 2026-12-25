@@ -13,7 +13,12 @@ from time import sleep
 from examples.board_quote_audit import load_verified_report
 from examples.board_quote_pilot import BOARDS, _private_root, run_board
 from examples.board_quote_stage import build_stage
-from examples.bond_data_collector import _LIVE_CONFIRMATION, _write_json_atomic
+from examples.bond_data_collector import (
+    _LIVE_CONFIRMATION,
+    _json_object,
+    _read_report_bytes,
+    _write_json_atomic,
+)
 
 EXPECTED_ERRORS = (ValueError, TypeError, OSError, KeyError)
 MIN_INTERVAL_SECONDS = 900
@@ -28,6 +33,20 @@ def _timestamp(value):
     return result
 
 
+def cycle_times(journal, filename):
+    """Validate the UTC slot against the actual start, even for failed cycles."""
+    if journal.get("schema_version") != "iss-board-cycle-v1":
+        raise ValueError("unexpected cycle schema")
+    start = _timestamp(journal["started_at"])
+    finish = _timestamp(journal["finished_at"])
+    slot = _slot(start)
+    if journal.get("slot_utc") != slot or filename != f"cycle-{slot}.json":
+        raise ValueError("cycle slot does not match start and filename")
+    if finish < start:
+        raise ValueError("invalid cycle chronology")
+    return start, finish
+
+
 def _preflight(folder, started):
     """Fail closed on storage, clock or an unfinished previous cycle."""
     if disk_usage(folder).free < MIN_FREE_BYTES:
@@ -35,20 +54,21 @@ def _preflight(folder, started):
     journals = sorted(folder.glob("cycle-????????T????Z.json"))
     if not journals:
         return
-    previous = json.loads(journals[-1].read_text(encoding="utf-8"))
+    filename = journals[-1].name
+    previous = _json_object(_read_report_bytes(folder, filename))
     if previous.get("status") not in ("OBSERVED_PAIR", "PARTIAL_OR_FAILED"):
         raise ValueError("previous cycle requires manual recovery")
-    previous_start = _timestamp(previous["started_at"])
-    previous_finish = _timestamp(previous["finished_at"])
-    if previous_finish < previous_start:
-        raise ValueError("invalid previous cycle chronology")
+    _, previous_finish = cycle_times(previous, filename)
     if (started - previous_finish).total_seconds() < MIN_INTERVAL_SECONDS:
         raise ValueError("minimum interval since previous cycle not elapsed")
 
 
-def _board_skew(reports):
-    timestamps = [_timestamp(report["retrieved_at"]) for report in reports]
-    return (max(timestamps) - min(timestamps)).total_seconds()
+def board_skew(reports, start, finish):
+    """The two independent fetches run sequentially in BOARDS order."""
+    first, second = (_timestamp(report["retrieved_at"]) for report in reports)
+    if not start <= first <= second <= finish:
+        raise ValueError("board retrieval times conflict with cycle chronology")
+    return (second - first).total_seconds()
 
 
 def _slot(now):
@@ -133,7 +153,7 @@ def run_cycle(
         journal["status"] = "PARTIAL_OR_FAILED"
         if len(reports) == len(BOARDS):
             try:
-                skew = _board_skew(reports)
+                skew = board_skew(reports, started, datetime.now(timezone.utc))
                 journal["board_retrieval_skew_seconds"] = skew
                 if skew > MAX_BOARD_SKEW_SECONDS:
                     raise ValueError("board retrieval skew exceeds limit")

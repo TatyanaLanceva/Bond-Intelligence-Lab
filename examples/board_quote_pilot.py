@@ -25,7 +25,11 @@ from bond_intelligence.infrastructure.market_data.moex_iss_transport import (
     MoexIssSourceProfile,
     MoexIssTransport,
 )
-from examples.bond_data_collector import _LIVE_CONFIRMATION, _write_json_atomic
+from examples.bond_data_collector import (
+    _LIVE_CONFIRMATION,
+    _json_object,
+    _write_json_atomic,
+)
 from examples.fast_quote_pilot import (
     MARKET_FIELDS,
     SECURITY_FIELDS,
@@ -64,9 +68,7 @@ def inspect_board(payload, *, board, retrieved_at):
         raise ValueError("retrieval timestamp must be timezone aware")
     if type(payload) is not bytes or len(payload) > MAX_BYTES:
         raise ValueError("invalid or oversized response")
-    document = json.loads(payload)
-    if not isinstance(document, dict):
-        raise ValueError("expected compact ISS response")
+    document = _json_object(payload)
     indexes = {}
     blocks = {}
     for name in ("securities", "marketdata", "marketdata_yields"):
@@ -149,6 +151,7 @@ def run_board(
     """One bounded fetch, preserving the original response outside Git."""
     if board not in BOARDS:
         raise ValueError("unsupported pilot board")
+    root = _private_root(Path(root))
     endpoint = MoexIssSourceProfile().current_endpoint(board=board)
     transport = transport_factory(
         endpoint,
@@ -192,11 +195,19 @@ def run_board(
     return target, report
 
 
+def _outside_git(path):
+    path = Path(path).resolve()
+    if any((p / ".git").exists() for p in (path, *path.parents)):
+        raise ValueError(
+            "store live data and configuration outside all Git working trees"
+        )
+    return path
+
+
 def _private_root(root):
-    root = root.resolve()
-    for path in (root, (root / "bronze").resolve(), (root / "reports").resolve()):
-        if any((p / ".git").exists() for p in (path, *path.parents)):
-            raise ValueError("store live data outside all Git working trees")
+    root = _outside_git(root)
+    _outside_git(root / "bronze")
+    _outside_git(root / "reports")
     return root
 
 

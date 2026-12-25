@@ -13,7 +13,7 @@ from bond_intelligence.infrastructure.market_data.iss_quote_bronze import (
     load_quote_snapshot,
 )
 from examples.board_quote_pilot import BOARDS, inspect_board
-from examples.bond_data_collector import _read_report_bytes
+from examples.bond_data_collector import _json_object, _read_report_bytes
 
 RUB_CODES = {"SUR", "RUB"}
 
@@ -136,7 +136,15 @@ def summarize(report):
 
 def load_verified_report(root, filename, board):
     """Rebuild the observation from its checksum-verified raw archive."""
-    saved = json.loads(_read_report_bytes(root / "reports", filename))
+    report, _ = verify_board_report(
+        root, _read_report_bytes(root / "reports", filename), board
+    )
+    return report
+
+
+def verify_board_report(root, raw, board):
+    """Return the rebuilt report and the exact Bronze snapshot used for it."""
+    saved = _json_object(raw)
     snapshot = load_quote_snapshot(root / "bronze", saved["snapshot_id"])
     if (
         snapshot.metadata.source_id != "moex_iss"
@@ -148,7 +156,7 @@ def load_verified_report(root, filename, board):
     )
     if any(saved.get(key) != value for key, value in rebuilt.items()):
         raise ValueError("report differs from verified archive")
-    return {**rebuilt, "snapshot_id": saved["snapshot_id"]}
+    return {**rebuilt, "snapshot_id": saved["snapshot_id"]}, snapshot
 
 
 def audit_saved(root, filename, board):

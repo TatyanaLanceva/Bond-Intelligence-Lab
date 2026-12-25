@@ -2,11 +2,14 @@
 
 import json
 from datetime import datetime, timedelta, timezone
+from itertools import count
 from types import SimpleNamespace
 
 import pytest
 
 from examples import board_quote_cycle as cycle
+from examples import board_quote_operations as ops
+from examples import board_quote_pilot as pilot
 from examples.board_quote_pilot import run_board
 from examples.board_quote_storage_audit import measure_cycle
 from examples.bond_data_collector import _read_report_bytes, _write_json_atomic
@@ -17,6 +20,19 @@ NOW = datetime(2026, 1, 3, 10, 7, tzinfo=timezone.utc)
 @pytest.fixture(autouse=True)
 def sufficient_disk(monkeypatch):
     monkeypatch.setattr(cycle, "disk_usage", lambda _: SimpleNamespace(free=2**40))
+
+
+@pytest.fixture(autouse=True)
+def cycle_clock(monkeypatch):
+    ticks = count(1)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return (NOW + timedelta(microseconds=next(ticks))).astimezone(tz)
+
+    monkeypatch.setattr(pilot, "datetime", Clock)
+    monkeypatch.setattr(cycle, "datetime", Clock)
 
 
 def collector(calls, *, fail=None):
@@ -121,8 +137,10 @@ def prior_cycle(root, *, status="OBSERVED_PAIR", finished=None):
     folder = root / "reports"
     folder.mkdir(exist_ok=True)
     data = {
+        "schema_version": "iss-board-cycle-v1",
+        "slot_utc": "20260103T0945Z",
         "status": status,
-        "started_at": (NOW - timedelta(minutes=30)).isoformat(),
+        "started_at": (NOW - timedelta(minutes=20)).isoformat(),
         "finished_at": (finished or NOW - timedelta(seconds=1)).isoformat(),
     }
     (folder / "cycle-20260103T0945Z.json").write_text(json.dumps(data))
@@ -158,13 +176,17 @@ def test_board_skew_preserves_archives_without_stage(tmp_path, monkeypatch):
 
     def loader(root, filename, board):
         report = actual_loader(root, filename, board)
-        stamp = NOW if board == "TQOB" else NOW + timedelta(seconds=121)
+        stamp = NOW - timedelta(seconds=121) if board == "TQOB" else NOW
         return {**report, "retrieved_at": stamp.isoformat()}
 
     monkeypatch.setattr(cycle, "load_verified_report", loader)
     calls = []
     target, journal = cycle.run_cycle(
-        tmp_path, "fixture", collect=collector(calls), pause=lambda _: None, now=NOW
+        tmp_path,
+        "fixture",
+        collect=collector(calls),
+        pause=lambda _: None,
+        now=NOW - timedelta(seconds=122),
     )
     assert journal["status"] == "PARTIAL_OR_FAILED"
     assert journal["stage_error_reason"] == "BOARD_RETRIEVAL_SKEW"
@@ -178,6 +200,7 @@ def test_storage_audit_verifies_and_never_rewrites(tmp_path):
     target, journal = cycle.run_cycle(
         tmp_path, "fixture", collect=collector([]), pause=lambda _: None, now=NOW
     )
+    assert 0 < journal["board_retrieval_skew_seconds"] < 1
     before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
     result = measure_cycle(tmp_path, target.name)
     assert result["status"] == "VERIFIED_MEASUREMENT"
@@ -187,6 +210,10 @@ def test_storage_audit_verifies_and_never_rewrites(tmp_path):
     raw_size = journal["boards"]["TQOB"]["response_bytes"]
     assert result["boards"]["TQOB"]["raw_response_bytes"] == raw_size
     assert result["coverage"] == "UNKNOWN"
+    audit = ops.audit_cycle(tmp_path, target.name, at_cycle_end=True)
+    assert audit["freshness"]["as_of"] == journal["finished_at"]
+    assert audit["freshness"]["quote_freshness"] == "UNKNOWN"
+    assert audit["freshness"]["executable_price"] is False
     assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
 
 
@@ -200,6 +227,39 @@ def test_storage_audit_rejects_modified_stage(tmp_path):
     stage.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="stage differs"):
         measure_cycle(tmp_path, target.name)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "error"),
+    [
+        ("started_at", (NOW - timedelta(hours=1)).isoformat(), "slot"),
+        ("finished_at", NOW.isoformat(), "chronology"),
+        ("board_retrieval_skew_seconds", 1, "skew"),
+        ("board_retrieval_skew_seconds", False, "skew"),
+        ("executable_price", True, "observation flags"),
+    ],
+)
+def test_invalid_journal_blocks_measurement_and_health(tmp_path, field, value, error):
+    root = tmp_path / "private"
+    dest = tmp_path / "health"
+    dest.mkdir()
+    target, journal = cycle.run_cycle(
+        root, "fixture", collect=collector([]), pause=lambda _: None, now=NOW
+    )
+    target.write_text(json.dumps({**journal, field: value}))
+    with pytest.raises(ValueError, match=error):
+        ops.audit_cycle(root, target.name, at_cycle_end=True)
+    with pytest.raises(ValueError, match=error):
+        ops.export_health(root, target.name, dest)
+    assert not list(dest.iterdir())
+
+
+def test_board_retrieval_order_is_checked():
+    finish = NOW + timedelta(seconds=1)
+    with pytest.raises(ValueError, match="chronology"):
+        cycle.board_skew(
+            [{"retrieved_at": t.isoformat()} for t in (finish, NOW)], NOW, finish
+        )
 
 
 def test_compressed_cycle_is_verified_without_rewriting(tmp_path):
@@ -222,6 +282,10 @@ def test_compressed_cycle_is_verified_without_rewriting(tmp_path):
     assert result["total_actual_bytes"] == sum(map(len, before.values()))
     assert result["stage"]["actual_bytes"] < result["stage"]["decoded_bytes"]
     assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
+    # The first v1 journals did not include this optional diagnostic.
+    journal.pop("board_retrieval_skew_seconds")
+    target.write_text(json.dumps(journal))
+    assert measure_cycle(tmp_path, target.name)["status"] == "VERIFIED_MEASUREMENT"
 
 
 def test_compressed_report_matches_plain_json(tmp_path):

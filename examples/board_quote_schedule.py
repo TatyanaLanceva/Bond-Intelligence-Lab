@@ -8,7 +8,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from examples.board_quote_cycle import _preflight, _slot, _timestamp
-from examples.board_quote_pilot import _private_root
+from examples.board_quote_pilot import _outside_git, _private_root
+from examples.bond_data_collector import _json_object
 
 MAX_CALENDAR_BYTES = 1024 * 1024
 MIN_WINDOW_REMAINDER = timedelta(minutes=2)
@@ -16,12 +17,12 @@ MIN_WINDOW_REMAINDER = timedelta(minutes=2)
 
 def load_calendar(path):
     """Use explicit absolute windows; never infer weekdays or holidays."""
-    with Path(path).open("rb") as stream:
+    with _outside_git(path).open("rb") as stream:
         raw = stream.read(MAX_CALENDAR_BYTES + 1)
     if len(raw) > MAX_CALENDAR_BYTES:
         raise ValueError("calendar exceeds size limit")
-    data = json.loads(raw)
-    if not isinstance(data, dict) or set(data) != {
+    data = _json_object(raw, allow_bom=True)
+    if set(data) != {
         "schema_version",
         "source",
         "windows",
@@ -68,6 +69,7 @@ def readiness(root, calendar, *, now=None):
         future = next((w[0] for w in windows if w[0] > now), None)
         report["next_window_start"] = future.isoformat() if future else None
         return report
+    report["window_start"] = active[0].isoformat()
     report["window_end"] = active[1].isoformat()
     if active[1] - now < MIN_WINDOW_REMAINDER:
         report["reason"] = "WINDOW_END_TOO_CLOSE"

@@ -6,13 +6,18 @@ import argparse
 import json
 from collections import Counter
 from datetime import datetime, time, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 
 from examples.board_quote_cycle import MIN_INTERVAL_SECONDS, _timestamp, run_cycle
-from examples.board_quote_pilot import _private_root
-from examples.board_quote_schedule import readiness
-from examples.board_quote_storage_audit import measure_cycle
-from examples.bond_data_collector import _read_report_bytes, _write_json_atomic
+from examples.board_quote_pilot import _outside_git, _private_root
+from examples.board_quote_schedule import MIN_WINDOW_REMAINDER, readiness
+from examples.board_quote_storage_audit import load_verified_cycle
+from examples.bond_data_collector import (
+    _json_object,
+    _read_report_bytes,
+    _write_json_atomic,
+)
 
 MSK = timezone(timedelta(hours=3))
 FRESH_LIMIT_SECONDS = 1800
@@ -65,7 +70,7 @@ def freshness_summary(rows, as_of):
         except (KeyError, TypeError, ValueError, OverflowError):
             retrieved = None
         system = _system_age(row.get("system_time_raw"), as_of)
-        update = _same_day_update_age(row, as_of)
+        update = _same_day_update_age(row, as_of) if system is not None else None
         counts["rows"] += 1
         counts["retrieval_" + _state(retrieved)] += 1
         counts["system_clock_scenario_" + _state(system)] += 1
@@ -84,29 +89,23 @@ def freshness_summary(rows, as_of):
 
 def audit_cycle(root, filename, *, as_of=None, at_cycle_end=False):
     """Verify source and stage before reporting age; no network or writes."""
-    root = _private_root(Path(root))
-    measurement = measure_cycle(root, filename)
-    folder = root / "reports"
-    journal = json.loads(_read_report_bytes(folder, filename))
-    stage = json.loads(_read_report_bytes(folder, journal["stage"]))
+    verified = load_verified_cycle(root, filename)
     if at_cycle_end:
         if as_of is not None:
             raise ValueError("choose a single audit reference time")
-        as_of = _timestamp(journal["finished_at"])
+        as_of = _timestamp(verified.journal["finished_at"])
     as_of = as_of if as_of is not None else datetime.now(timezone.utc)
     return {
-        "storage": measurement,
-        "freshness": freshness_summary(stage["rows"], as_of),
+        "storage": verified.measurement,
+        "freshness": freshness_summary(verified.stage["rows"], as_of),
     }
 
 
 def load_authorization(path):
     """Local non-secret evidence of permission for this recurring mode."""
-    path = Path(path).resolve()
-    if any((p / ".git").exists() for p in path.parents):
-        raise ValueError("authorization must be outside Git")
-    data = json.loads(_read_report_bytes(path.parent, path.name))
-    if not isinstance(data, dict) or set(data) != {
+    path = _outside_git(path)
+    data = _json_object(_read_report_bytes(path.parent, path.name), allow_bom=True)
+    if set(data) != {
         "schema_version",
         "periodic_local_collection_approved",
         "minimum_interval_seconds",
@@ -129,6 +128,8 @@ def scheduled_tick(
     root, calendar, *, live=False, authorization=None, now=None, health_destination=None
 ):
     """One tick; no catch-up, no retry and no registration of Windows tasks."""
+    if live and now is not None:
+        raise ValueError("a reference time is only allowed in offline mode")
     root = _private_root(Path(root))
     check = readiness(root, calendar, now=now)
     if not live or check["status"] != "READY":
@@ -136,11 +137,13 @@ def scheduled_tick(
     if authorization is None:
         raise ValueError("explicit recurring authorization is required")
     evidence = load_authorization(authorization)
+    start = _timestamp(check["window_start"])
     deadline = _timestamp(check["window_end"])
 
     def before_fetch():
-        if datetime.now(timezone.utc) + timedelta(minutes=2) > deadline:
-            raise ValueError("reviewed collection window is closing")
+        current = datetime.now(timezone.utc)
+        if current < start or deadline - current < MIN_WINDOW_REMAINDER:
+            raise ValueError("outside the reviewed collection window")
 
     path, journal = run_cycle(
         root, evidence, compress_reports=True, before_fetch=before_fetch
@@ -171,24 +174,28 @@ def export_health(root, filename, destination):
         raise ValueError("health destination must be outside Git")
     if not destination.is_dir():
         raise ValueError("health destination must already exist")
-    measured = measure_cycle(root, filename)
-    journal = json.loads(_read_report_bytes(root / "reports", filename))
+    verified = load_verified_cycle(root, filename)
+    measured = verified.measurement
+    journal = verified.journal
     health = {
         "schema_version": "collector-health-v1",
         "status": "VERIFIED_MEASUREMENT",
-        "started_at": journal["started_at"],
-        "finished_at": journal["finished_at"],
+        "started_at": _timestamp(journal["started_at"]).isoformat(),
+        "finished_at": _timestamp(journal["finished_at"]).isoformat(),
         "duration_seconds": measured["cycle_duration_seconds"],
         "stored_bytes": measured["total_actual_bytes"],
     }
     target = destination / f"collector-health-{journal['slot_utc']}.json"
-    if target.exists():
-        if json.loads(_read_report_bytes(destination, target.name)) != health:
-            raise ValueError("existing health export differs")
-    else:
+    if not target.exists():
         _write_json_atomic(target, health)
-    if json.loads(target.read_text(encoding="utf-8")) != health:
-        raise ValueError("health export readback failed")
+    saved = _json_object(_read_report_bytes(destination, target.name))
+    expected = {**health, "duration_seconds": Decimal(str(health["duration_seconds"]))}
+    if (
+        saved != expected
+        or type(saved["duration_seconds"]) not in (int, Decimal)
+        or type(saved["stored_bytes"]) is not int
+    ):
+        raise ValueError("existing health export differs")
     return {"path": str(target), "status": "LOCAL_HEALTH_EXPORTED"}
 
 
@@ -240,6 +247,8 @@ def main():
     else:
         result = export_health(args.root, args.journal, args.destination)
     print(json.dumps(result, indent=2))
+    if result.get("health_export", {}).get("status") == "ERROR":
+        return 1
     return 1 if result.get("status") in ("BLOCKED", "PARTIAL_OR_FAILED") else 0
 
 
