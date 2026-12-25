@@ -7,7 +7,6 @@ import json
 from collections import Counter
 from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
-from uuid import uuid4
 
 from examples.board_quote_cycle import MIN_INTERVAL_SECONDS, _timestamp, run_cycle
 from examples.board_quote_pilot import _private_root
@@ -99,7 +98,10 @@ def audit_cycle(root, filename, *, as_of=None):
 
 def load_authorization(path):
     """Local non-secret evidence of permission for this recurring mode."""
-    data = json.loads(_read_report_bytes(Path(path).parent, Path(path).name))
+    path = Path(path).resolve()
+    if any((p / ".git").exists() for p in path.parents):
+        raise ValueError("authorization must be outside Git")
+    data = json.loads(_read_report_bytes(path.parent, path.name))
     if not isinstance(data, dict) or set(data) != {
         "schema_version",
         "periodic_local_collection_approved",
@@ -119,7 +121,9 @@ def load_authorization(path):
     return data["evidence"]
 
 
-def scheduled_tick(root, calendar, *, live=False, authorization=None, now=None):
+def scheduled_tick(
+    root, calendar, *, live=False, authorization=None, now=None, health_destination=None
+):
     """One tick; no catch-up, no retry and no registration of Windows tasks."""
     root = _private_root(Path(root))
     check = readiness(root, calendar, now=now)
@@ -137,12 +141,18 @@ def scheduled_tick(root, calendar, *, live=False, authorization=None, now=None):
     path, journal = run_cycle(
         root, evidence, compress_reports=True, before_fetch=before_fetch
     )
-    return {
+    result = {
         "status": journal["status"],
         "journal": path.name,
         "finished_at": journal["finished_at"],
         "coverage": "UNKNOWN",
     }
+    if health_destination is not None and journal["status"] == "OBSERVED_PAIR":
+        try:
+            result["health_export"] = export_health(root, path.name, health_destination)
+        except (ValueError, TypeError, OSError, KeyError) as exc:
+            result["health_export"] = {"status": "ERROR", "type": type(exc).__name__}
+    return result
 
 
 def export_health(root, filename, destination):
@@ -167,8 +177,12 @@ def export_health(root, filename, destination):
         "duration_seconds": measured["cycle_duration_seconds"],
         "stored_bytes": measured["total_actual_bytes"],
     }
-    target = destination / f"collector-health-{uuid4().hex}.json"
-    _write_json_atomic(target, health)
+    target = destination / f"collector-health-{journal['slot_utc']}.json"
+    if target.exists():
+        if json.loads(_read_report_bytes(destination, target.name)) != health:
+            raise ValueError("existing health export differs")
+    else:
+        _write_json_atomic(target, health)
     if json.loads(target.read_text(encoding="utf-8")) != health:
         raise ValueError("health export readback failed")
     return {"path": str(target), "status": "LOCAL_HEALTH_EXPORTED"}
@@ -186,6 +200,7 @@ def main():
     tick.add_argument("--calendar", required=True, type=Path)
     tick.add_argument("--authorization", type=Path)
     tick.add_argument("--live", action="store_true")
+    tick.add_argument("--health-destination", type=Path)
     health = sub.add_parser("health")
     health.add_argument("--root", required=True, type=Path)
     health.add_argument("--journal", required=True)
@@ -196,7 +211,11 @@ def main():
         result = audit_cycle(args.root, args.journal, as_of=at)
     elif args.command == "tick":
         result = scheduled_tick(
-            args.root, args.calendar, live=args.live, authorization=args.authorization
+            args.root,
+            args.calendar,
+            live=args.live,
+            authorization=args.authorization,
+            health_destination=args.health_destination,
         )
     else:
         result = export_health(args.root, args.journal, args.destination)
