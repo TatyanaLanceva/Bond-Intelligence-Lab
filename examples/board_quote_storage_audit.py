@@ -15,6 +15,7 @@ from zlib import compress
 from examples.board_quote_audit import verify_board_report
 from examples.board_quote_cycle import (
     MAX_BOARD_SKEW_SECONDS,
+    MIN_INTERVAL_SECONDS,
     board_skew,
     cycle_times,
 )
@@ -43,6 +44,40 @@ def _json_size(folder, name, raw):
 def measure_cycle(root, filename):
     """Check journal, referenced reports and stage before measuring sizes."""
     return load_verified_cycle(root, filename).measurement
+
+
+def estimate_capacity(
+    verified: VerifiedCycle, days: int, cycles_per_day: int, row_bytes: int
+):
+    """Project logical storage from one observation, without exporting any rows."""
+    if any(type(n) is not int or n <= 0 for n in (days, cycles_per_day, row_bytes)):
+        raise ValueError("capacity assumptions must be positive integers")
+    if cycles_per_day > 86400 // MIN_INTERVAL_SECONDS:
+        raise ValueError("cycle count exceeds the daily interval limit")
+    rows = len(verified.stage["rows"])
+    daily_and_latest = rows * (days + 1)
+    all_cycles = rows * days * cycles_per_day
+    return {
+        "status": "CAPACITY_ESTIMATE",
+        "observed_board_security_pairs": rows,
+        "coverage": "UNKNOWN",
+        "assumptions": {
+            "collection_days": days,
+            "cycles_per_day": cycles_per_day,
+            "bytes_per_row": row_bytes,
+            "includes_indexes_and_backups": False,
+        },
+        "daily_plus_latest": {
+            "retained_rows": daily_and_latest,
+            "estimated_bytes": daily_and_latest * row_bytes,
+            "row_writes_per_day": rows * (cycles_per_day + 1),
+        },
+        "all_cycles": {
+            "retained_rows": all_cycles,
+            "estimated_bytes": all_cycles * row_bytes,
+            "row_writes_per_day": rows * cycles_per_day,
+        },
+    }
 
 
 def load_verified_cycle(root, filename):
@@ -140,8 +175,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--journal", required=True)
+    parser.add_argument(
+        "--capacity",
+        nargs=3,
+        type=int,
+        metavar=("DAYS", "CYCLES_PER_DAY", "BYTES_PER_ROW"),
+        help="Estimate database storage only, using the verified row count.",
+    )
     args = parser.parse_args()
-    print(json.dumps(measure_cycle(args.root, args.journal), indent=2))
+    verified = load_verified_cycle(args.root, args.journal)
+    if args.capacity is not None:
+        try:
+            result = estimate_capacity(verified, *args.capacity)
+        except ValueError as exc:
+            parser.error(str(exc))
+    else:
+        result = verified.measurement
+    print(json.dumps(result, indent=2))
     return 0
 
 

@@ -1,6 +1,7 @@
 """Offline integration of a bounded collection cycle with real Bronze storage."""
 
 import json
+import sys
 from datetime import datetime, timedelta, timezone
 from itertools import count
 from types import SimpleNamespace
@@ -10,6 +11,7 @@ import pytest
 from examples import board_quote_cycle as cycle
 from examples import board_quote_operations as ops
 from examples import board_quote_pilot as pilot
+from examples import board_quote_storage_audit as storage
 from examples.board_quote_pilot import run_board
 from examples.board_quote_storage_audit import measure_cycle
 from examples.bond_data_collector import _read_report_bytes, _write_json_atomic
@@ -215,6 +217,68 @@ def test_storage_audit_verifies_and_never_rewrites(tmp_path):
     assert audit["freshness"]["quote_freshness"] == "UNKNOWN"
     assert audit["freshness"]["executable_price"] is False
     assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
+
+
+def test_capacity_cli_uses_verified_count_only(tmp_path, monkeypatch, capsys):
+    target, journal = cycle.run_cycle(
+        tmp_path,
+        "fixture",
+        collect=collector([]),
+        pause=lambda _: None,
+        now=NOW,
+        compress_reports=True,
+    )
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "storage",
+            "--root",
+            str(tmp_path),
+            "--journal",
+            target.name,
+            "--capacity",
+            "250",
+            "32",
+            "1024",
+        ],
+    )
+    assert storage.main() == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result == {
+        "status": "CAPACITY_ESTIMATE",
+        "observed_board_security_pairs": 2,
+        "coverage": "UNKNOWN",
+        "assumptions": {
+            "collection_days": 250,
+            "cycles_per_day": 32,
+            "bytes_per_row": 1024,
+            "includes_indexes_and_backups": False,
+        },
+        "daily_plus_latest": {
+            "retained_rows": 502,
+            "estimated_bytes": 514048,
+            "row_writes_per_day": 66,
+        },
+        "all_cycles": {
+            "retained_rows": 16000,
+            "estimated_bytes": 16384000,
+            "row_writes_per_day": 64,
+        },
+    }
+    assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
+    journal["summary"]["rows"] += 1
+    target.write_text(json.dumps(journal))
+    with pytest.raises(ValueError, match="stage differs"):
+        storage.main()
+    assert not capsys.readouterr().out
+
+
+@pytest.mark.parametrize("assumptions", [(0, 1, 1), (1, 0, 1), (1, 97, 1), (1, 1, -1)])
+def test_capacity_rejects_invalid_assumptions(assumptions):
+    with pytest.raises(ValueError):
+        storage.estimate_capacity(storage.VerifiedCycle({}, {}, {}), *assumptions)
 
 
 def test_storage_audit_rejects_modified_stage(tmp_path):
