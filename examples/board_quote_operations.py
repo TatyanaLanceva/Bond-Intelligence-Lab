@@ -1,0 +1,200 @@
+"""Local operational checks and guarded scheduled collection; no trading."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from collections import Counter
+from datetime import datetime, time, timedelta, timezone
+from pathlib import Path
+from uuid import uuid4
+
+from examples.board_quote_cycle import MIN_INTERVAL_SECONDS, _timestamp, run_cycle
+from examples.board_quote_pilot import _private_root
+from examples.board_quote_schedule import readiness
+from examples.board_quote_storage_audit import measure_cycle
+from examples.bond_data_collector import _read_report_bytes, _write_json_atomic
+
+MSK = timezone(timedelta(hours=3))
+FRESH_LIMIT_SECONDS = 1800
+
+
+def _age(stamp, as_of):
+    delta = (as_of - stamp).total_seconds()
+    return delta if delta >= 0 else None
+
+
+def _state(age):
+    if age is None:
+        return "UNKNOWN"
+    return "FRESH" if age <= FRESH_LIMIT_SECONDS else "STALE"
+
+
+def _system_age(raw, as_of):
+    # Explicit Moscow-clock scenario, not confirmed quote-event semantics.
+    try:
+        stamp = datetime.fromisoformat(raw)
+        if stamp.tzinfo is not None:
+            return None
+        return _age(stamp.replace(tzinfo=MSK), as_of)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _same_day_update_age(row, as_of):
+    try:
+        stamp = datetime.fromisoformat(row["system_time_raw"])
+        updated = time.fromisoformat(row["update_time_raw"])
+        if stamp.tzinfo is not None or updated.tzinfo is not None:
+            return None
+        event = datetime.combine(stamp.date(), updated, tzinfo=MSK)
+        if event > stamp.replace(tzinfo=MSK):
+            return None
+        return _age(event, as_of)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+
+
+def freshness_summary(rows, as_of):
+    """Distinguish retrieval age from indicative provider clocks."""
+    as_of = _timestamp(as_of.isoformat())
+    buckets = {}
+    for row in rows:
+        counts = buckets.setdefault(row["boardid"], Counter())
+        try:
+            retrieved = _age(_timestamp(row["source_retrieved_at"]), as_of)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            retrieved = None
+        system = _system_age(row.get("system_time_raw"), as_of)
+        update = _same_day_update_age(row, as_of)
+        counts["rows"] += 1
+        counts["retrieval_" + _state(retrieved)] += 1
+        counts["system_clock_scenario_" + _state(system)] += 1
+        counts["same_day_update_scenario_" + _state(update)] += 1
+        counts["quote_event_UNKNOWN"] += 1
+        counts["crossed_quotes"] += "CROSSED_QUOTES" in row["diagnostics"]
+    return {
+        "as_of": as_of.isoformat(),
+        "threshold_seconds": FRESH_LIMIT_SECONDS,
+        "clock_scenario": "MSK_assumed_same_calendar_day_not_verified",
+        "quote_freshness": "UNKNOWN",
+        "executable_price": False,
+        "boards": {board: dict(counts) for board, counts in buckets.items()},
+    }
+
+
+def audit_cycle(root, filename, *, as_of=None):
+    """Verify source and stage before reporting age; no network or writes."""
+    root = _private_root(Path(root))
+    measurement = measure_cycle(root, filename)
+    folder = root / "reports"
+    journal = json.loads(_read_report_bytes(folder, filename))
+    stage = json.loads(_read_report_bytes(folder, journal["stage"]))
+    as_of = as_of if as_of is not None else datetime.now(timezone.utc)
+    return {
+        "storage": measurement,
+        "freshness": freshness_summary(stage["rows"], as_of),
+    }
+
+
+def load_authorization(path):
+    """Local non-secret evidence of permission for this recurring mode."""
+    data = json.loads(_read_report_bytes(Path(path).parent, Path(path).name))
+    if not isinstance(data, dict) or set(data) != {
+        "schema_version",
+        "periodic_local_collection_approved",
+        "minimum_interval_seconds",
+        "evidence",
+    }:
+        raise ValueError("invalid recurring authorization schema")
+    if (
+        data["schema_version"] != "iss-recurring-authorization-v1"
+        or data["periodic_local_collection_approved"] is not True
+        or type(data["minimum_interval_seconds"]) is not int
+        or data["minimum_interval_seconds"] != MIN_INTERVAL_SECONDS
+        or not isinstance(data["evidence"], str)
+        or not data["evidence"].strip()
+    ):
+        raise ValueError("recurring scope not confirmed")
+    return data["evidence"]
+
+
+def scheduled_tick(root, calendar, *, live=False, authorization=None, now=None):
+    """One tick; no catch-up, no retry and no registration of Windows tasks."""
+    root = _private_root(Path(root))
+    check = readiness(root, calendar, now=now)
+    if not live or check["status"] != "READY":
+        return check
+    if authorization is None:
+        raise ValueError("explicit recurring authorization is required")
+    evidence = load_authorization(authorization)
+    path, journal = run_cycle(root, evidence, compress_reports=True)
+    return {
+        "status": journal["status"],
+        "journal": path.name,
+        "finished_at": journal["finished_at"],
+        "coverage": "UNKNOWN",
+    }
+
+
+def export_health(root, filename, destination):
+    """Write only operational telemetry to an explicitly chosen folder."""
+    root = _private_root(Path(root))
+    destination = Path(destination).resolve()
+    if destination == root or root in destination.parents:
+        raise ValueError("health destination must be separate from raw data")
+    if destination in root.parents:
+        raise ValueError("health destination must not contain raw data")
+    if any((p / ".git").exists() for p in (destination, *destination.parents)):
+        raise ValueError("health destination must be outside Git")
+    if not destination.is_dir():
+        raise ValueError("health destination must already exist")
+    measured = measure_cycle(root, filename)
+    journal = json.loads(_read_report_bytes(root / "reports", filename))
+    health = {
+        "schema_version": "collector-health-v1",
+        "status": "VERIFIED_MEASUREMENT",
+        "started_at": journal["started_at"],
+        "finished_at": journal["finished_at"],
+        "duration_seconds": measured["cycle_duration_seconds"],
+        "stored_bytes": measured["total_actual_bytes"],
+    }
+    target = destination / f"collector-health-{uuid4().hex}.json"
+    _write_json_atomic(target, health)
+    if json.loads(target.read_text(encoding="utf-8")) != health:
+        raise ValueError("health export readback failed")
+    return {"path": str(target), "status": "LOCAL_HEALTH_EXPORTED"}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    audit = sub.add_parser("audit")
+    audit.add_argument("--root", required=True, type=Path)
+    audit.add_argument("--journal", required=True)
+    audit.add_argument("--as-of")
+    tick = sub.add_parser("tick")
+    tick.add_argument("--root", required=True, type=Path)
+    tick.add_argument("--calendar", required=True, type=Path)
+    tick.add_argument("--authorization", type=Path)
+    tick.add_argument("--live", action="store_true")
+    health = sub.add_parser("health")
+    health.add_argument("--root", required=True, type=Path)
+    health.add_argument("--journal", required=True)
+    health.add_argument("--destination", required=True, type=Path)
+    args = parser.parse_args()
+    if args.command == "audit":
+        at = _timestamp(args.as_of) if args.as_of else None
+        result = audit_cycle(args.root, args.journal, as_of=at)
+    elif args.command == "tick":
+        result = scheduled_tick(
+            args.root, args.calendar, live=args.live, authorization=args.authorization
+        )
+    else:
+        result = export_health(args.root, args.journal, args.destination)
+    print(json.dumps(result, indent=2))
+    return 1 if result.get("status") in ("BLOCKED", "PARTIAL_OR_FAILED") else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
