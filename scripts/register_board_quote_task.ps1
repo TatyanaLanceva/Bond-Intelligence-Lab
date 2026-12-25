@@ -24,26 +24,30 @@ if ($HealthDestination) {
     $health = (Resolve-Path -LiteralPath $HealthDestination).Path
     $argsText += ' --health-destination "{0}"' -f $health
 }
-# Preview by default. Installation is explicitly requested and disabled on creation.
-if (!$Install) {
-    [pscustomobject]@{
-        TaskName = $taskName
-        Execute = $python
-        Arguments = $argsText
-        WorkingDirectory = $repo
-        Installed = $false
-        Enabled = $false
-    } | ConvertTo-Json
-    return
-}
-if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
-    throw 'Task already exists; inspect it rather than overwrite.'
-}
 $action = New-ScheduledTaskAction -Execute $python -Argument $argsText -WorkingDirectory $repo
 $daily = New-ScheduledTaskTrigger -Daily -At '00:00'
 $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1) -RepetitionDuration (New-TimeSpan -Days 1)
 $daily.Repetition = $repeat.Repetition
 $principal = New-ScheduledTaskPrincipal -UserId ([System.Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -Disable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
-Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $daily -Principal $principal -Settings $settings -Description 'Local calendar-gated delayed quote collection; no trading' | Out-Null
+# Construct the actual Windows task definition even in preview mode.
+$definition = New-ScheduledTask -Action $action -Trigger $daily -Principal $principal -Settings $settings
+if (!$Install) {
+    [pscustomobject]@{
+        TaskName = $taskName
+        Execute = $definition.Actions[0].Execute
+        Arguments = $definition.Actions[0].Arguments
+        WorkingDirectory = $definition.Actions[0].WorkingDirectory
+        Installed = $false
+        Enabled = [bool]$definition.Settings.Enabled
+        StartWhenAvailable = [bool]$definition.Settings.StartWhenAvailable
+        RepetitionInterval = [string]$definition.Triggers[0].Repetition.Interval
+        ExecutionTimeLimit = [string]$definition.Settings.ExecutionTimeLimit
+    } | ConvertTo-Json
+    return
+}
+if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
+    throw 'Task already exists; inspect it rather than overwrite.'
+}
+Register-ScheduledTask -TaskName $taskName -InputObject $definition -Description 'Local calendar-gated delayed quote collection; no trading' | Out-Null
 Get-ScheduledTask -TaskName $taskName | Select-Object TaskName, State
