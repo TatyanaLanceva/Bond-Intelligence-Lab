@@ -83,6 +83,10 @@ def readiness(root, calendar, *, now=None):
     if (folder / f"cycle-{slot}.json").exists():
         report["reason"] = "SLOT_ALREADY_ATTEMPTED"
         return report
+    stage_names = (f"cycle-stage-{slot}.json", f"cycle-stage-{slot}.json.gz")
+    if any((folder / name).exists() for name in stage_names):
+        report.update(status="BLOCKED", reason="STAGE_ALREADY_EXISTS")
+        return report
     try:
         _preflight(folder, now)
     except (ValueError, TypeError, OSError, KeyError) as exc:
