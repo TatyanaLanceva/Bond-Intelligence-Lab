@@ -2,6 +2,7 @@
 
 import json
 import sys
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -63,6 +64,65 @@ def offline(monkeypatch):
 
 
 TODAY = date(2026, 12, 13)
+
+
+@pytest.mark.parametrize("folder", [".", "raw", "bronze", "silver"])
+def test_git_output_rejected_before_transport(tmp_path, monkeypatch, folder):
+    protected = tmp_path / folder
+    protected.mkdir(exist_ok=True)
+    (protected / ".git").write_text("gitdir: elsewhere")
+    monkeypatch.setattr(app, "MoexIssTransport", lambda *a, **k: pytest.fail())
+    with pytest.raises(ValueError, match="outside all Git"):
+        app.refresh(tmp_path, TODAY, "fixture")
+    assert not list(tmp_path.rglob("*.json"))
+
+
+def test_link_into_git_rejected_before_history_collection(
+    tmp_path, monkeypatch, link_directory
+):
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    link_directory(tmp_path / "silver", repo)
+    monkeypatch.setattr(app, "BondDataCollector", lambda *a, **k: pytest.fail())
+    with pytest.raises(ValueError, match="outside all Git"):
+        app.refresh(tmp_path, TODAY, "fixture", ("SYNTH", "TQOB", 3, "RUB"))
+
+
+@pytest.mark.parametrize("remaining", [0, 1])
+def test_byte_budget_stops_before_overflow_write(tmp_path, monkeypatch, remaining):
+    url = app.PROFILE.reference_endpoint(board=app.BOARDS[0])
+    first = Fake(url, permission=app.SourcePermission(url, "fixture"))(0)
+    limits = replace(
+        app._LIMITS,
+        max_page_bytes=len(first),
+        max_total_bytes=len(first) + remaining,
+    )
+    monkeypatch.setattr(app, "_LIMITS", limits)
+    calls = []
+
+    class UnboundedFake(Fake):
+        def __init__(self, url, *, permission, policy):
+            super().__init__(url, permission=permission)
+            assert policy.max_attempts == 1
+            calls.append(policy.max_page_bytes)
+
+    monkeypatch.setattr(app, "MoexIssTransport", UnboundedFake)
+    with pytest.raises(ValueError, match="response budget"):
+        app.refresh(tmp_path, TODAY, "fixture")
+    assert calls == ([len(first), 1] if remaining else [len(first)])
+    assert next(tmp_path.rglob("0.json")).read_bytes() == first
+    assert not list(tmp_path.rglob("1*.json"))
+    assert not (tmp_path / "boards.json").exists()
+
+
+def test_request_and_byte_limits_per_board(tmp_path, monkeypatch):
+    assert app._LIMITS.max_pages == 100
+    assert app._LIMITS.max_total_bytes == 64 * 1024 * 1024
+    monkeypatch.setattr(app, "_LIMITS", replace(app._LIMITS, max_pages=1))
+    with pytest.raises(ValueError, match="page limit"):
+        app.refresh(tmp_path, TODAY, "fixture")
+    assert len(list(tmp_path.rglob("0.json"))) == 1
+    assert not list(tmp_path.rglob("1*.json"))
 
 
 def test_discovery(tmp_path):

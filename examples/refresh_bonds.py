@@ -15,7 +15,9 @@ from bond_intelligence.infrastructure.market_data.iss_bondization_mapper import 
     BondizationTables,
     map_bondization_tables,
 )
+from bond_intelligence.infrastructure.market_data.iss_collector import CollectionLimits
 from bond_intelligence.infrastructure.market_data.iss_http_transport import (
+    HttpPolicy,
     SourcePermission,
 )
 from bond_intelligence.infrastructure.market_data.iss_parser import parse_iss_response
@@ -23,6 +25,7 @@ from bond_intelligence.infrastructure.market_data.moex_iss_transport import (
     MoexIssSourceProfile,
     MoexIssTransport,
 )
+from examples.board_quote_pilot import _outside_git
 from examples.bond_data_collector import (
     _LIVE_CONFIRMATION,
     BondCollectionRequest,
@@ -33,6 +36,7 @@ from examples.bond_data_collector import (
 
 PROFILE = MoexIssSourceProfile()
 BOARDS = ("TQOB", "TQCB")
+_LIMITS = CollectionLimits()
 
 
 def pages(fetch, block):
@@ -40,10 +44,12 @@ def pages(fetch, block):
     size = 0
     previous = None
     seen = set()
-    for _ in range(100):
+    for _ in range(_LIMITS.max_pages):
+        if size >= _LIMITS.max_total_bytes:
+            raise ValueError("response budget exhausted")
         raw = fetch(offset)
         size += len(raw)
-        if size > 64 * 1024 * 1024:
+        if size > _LIMITS.max_total_bytes:
             raise ValueError("response budget exceeded")
         page = parse_iss_response(raw, block=block)
         table = page.table
@@ -77,13 +83,30 @@ def pages(fetch, block):
 
 
 def refresh(root, today, evidence, position=None):
+    root = _outside_git(root)
+    raw_root = _outside_git(root / "raw")
+    bronze = _outside_git(root / "bronze")
+    silver = _outside_git(root / "silver")
+
     def read(url, block, folder=None):
-        transport = MoexIssTransport(url, permission=SourcePermission(url, evidence))
+        directory = _outside_git(archive / (folder or block))
+        permission = SourcePermission(url, evidence)
+        remaining = _LIMITS.max_total_bytes
 
         def fetch(start):
+            nonlocal remaining
+            limit = min(_LIMITS.max_page_bytes, remaining)
+            transport = MoexIssTransport(
+                url,
+                permission=permission,
+                policy=HttpPolicy(max_page_bytes=limit, max_attempts=1),
+            )
             sleep(1)
             raw = transport(start)
-            path = archive / (folder or block) / f"{start}.json"
+            if type(raw) is not bytes or len(raw) > limit:
+                raise ValueError("response budget exceeded")
+            remaining -= len(raw)
+            path = directory / f"{start}.json"
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("xb") as file:
                 file.write(raw)
@@ -101,7 +124,7 @@ def refresh(root, today, evidence, position=None):
         return tuple(pages(fetch, block))
 
     stamp = datetime.now(timezone.utc)
-    archive = root / "raw" / stamp.strftime("%Y%m%dT%H%M%S%fZ")
+    archive = raw_root / stamp.strftime("%Y%m%dT%H%M%S%fZ")
     report = {"started": stamp.isoformat(), "archive": str(archive)}
     if position is None:
         for board in BOARDS:
@@ -125,8 +148,8 @@ def refresh(root, today, evidence, position=None):
         PROFILE.current_endpoint(secid)
         collector = BondDataCollector(
             permission_evidence=evidence,
-            bronze_root=root / "bronze",
-            silver_root=root / "silver",
+            bronze_root=bronze,
+            silver_root=silver,
         )
         history = collector.collect_bond(
             BondCollectionRequest(

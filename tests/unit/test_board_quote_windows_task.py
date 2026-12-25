@@ -47,6 +47,10 @@ def test_windows_scheduler_preview_constructs_disabled_task(tmp_path):
         timeout=30,
     )
     preview = json.loads(result.stdout)
+    assert preview["Description"] == (
+        "Local calendar-gated delayed quote collection without trading"
+    )
+    assert preview["RegistrationParameters"] == ["InputObject", "TaskName"]
     assert preview["Installed"] is False
     assert preview["Enabled"] is False
     assert preview["StartWhenAvailable"] is False

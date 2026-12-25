@@ -31,10 +31,18 @@ $daily.Repetition = $repeat.Repetition
 $principal = New-ScheduledTaskPrincipal -UserId ([System.Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -Disable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
 # Construct the actual Windows task definition even in preview mode.
-$definition = New-ScheduledTask -Action $action -Trigger $daily -Principal $principal -Settings $settings
+$description = 'Local calendar-gated delayed quote collection without trading'
+$definition = New-ScheduledTask -Action $action -Trigger $daily -Principal $principal -Settings $settings -Description $description
+# The InputObject parameter set takes its description from the definition.
+$registration = @{
+    TaskName = $taskName
+    InputObject = $definition
+}
 if (!$Install) {
     [pscustomobject]@{
         TaskName = $taskName
+        Description = $definition.Description
+        RegistrationParameters = @($registration.Keys | Sort-Object)
         Execute = $definition.Actions[0].Execute
         Arguments = $definition.Actions[0].Arguments
         WorkingDirectory = $definition.Actions[0].WorkingDirectory
@@ -49,5 +57,5 @@ if (!$Install) {
 if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
     throw 'Task already exists; inspect it rather than overwrite.'
 }
-Register-ScheduledTask -TaskName $taskName -InputObject $definition -Description 'Local calendar-gated delayed quote collection; no trading' | Out-Null
+Register-ScheduledTask @registration | Out-Null
 Get-ScheduledTask -TaskName $taskName | Select-Object TaskName, State

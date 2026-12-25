@@ -124,6 +124,16 @@ def load_authorization(path):
     return data["evidence"]
 
 
+def _separate_health_path(root, destination):
+    """Keep local writes outside the chosen sync tree, including linked folders."""
+    destination = _outside_git(destination)
+    for folder in (root, root / "bronze", root / "reports"):
+        local = folder.resolve()
+        if destination.is_relative_to(local) or local.is_relative_to(destination):
+            raise ValueError("health destination must be separate from raw data")
+    return destination
+
+
 def scheduled_tick(
     root, calendar, *, live=False, authorization=None, now=None, health_destination=None
 ):
@@ -131,6 +141,8 @@ def scheduled_tick(
     if live and now is not None:
         raise ValueError("a reference time is only allowed in offline mode")
     root = _private_root(Path(root))
+    if health_destination is not None:
+        _separate_health_path(root, health_destination)
     check = readiness(root, calendar, now=now)
     if not live or check["status"] != "READY":
         return check
@@ -141,6 +153,8 @@ def scheduled_tick(
     deadline = _timestamp(check["window_end"])
 
     def before_fetch():
+        if health_destination is not None:
+            _separate_health_path(root, health_destination)
         current = datetime.now(timezone.utc)
         if current < start or deadline - current < MIN_WINDOW_REMAINDER:
             raise ValueError("outside the reviewed collection window")
@@ -165,13 +179,7 @@ def scheduled_tick(
 def export_health(root, filename, destination):
     """Write only operational telemetry to an explicitly chosen folder."""
     root = _private_root(Path(root))
-    destination = Path(destination).resolve()
-    if destination == root or root in destination.parents:
-        raise ValueError("health destination must be separate from raw data")
-    if destination in root.parents:
-        raise ValueError("health destination must not contain raw data")
-    if any((p / ".git").exists() for p in (destination, *destination.parents)):
-        raise ValueError("health destination must be outside Git")
+    destination = _separate_health_path(root, destination)
     if not destination.is_dir():
         raise ValueError("health destination must already exist")
     verified = load_verified_cycle(root, filename)
@@ -237,17 +245,27 @@ def main():
         except (ValueError, TypeError, OSError, KeyError) as exc:
             result = {"status": "BLOCKED", "error_type": type(exc).__name__}
         if args.record_status:
-            folder = _private_root(args.root) / "reports"
-            if not folder.is_dir():
-                raise ValueError("report directory missing")
-            _write_json_atomic(
-                folder / "scheduler-status.json",
-                {**result, "recorded_at": datetime.now(timezone.utc).isoformat()},
-            )
+            # A blocked tick must not leak its diagnostic file to the sync folder.
+            try:
+                root = _private_root(args.root)
+                if args.health_destination is not None:
+                    _separate_health_path(root, args.health_destination)
+                folder = root / "reports"
+                if not folder.is_dir():
+                    raise ValueError("report directory missing")
+                _write_json_atomic(
+                    folder / "scheduler-status.json",
+                    {**result, "recorded_at": datetime.now(timezone.utc).isoformat()},
+                )
+            except (ValueError, OSError) as exc:
+                result["status_record_error"] = type(exc).__name__
     else:
         result = export_health(args.root, args.journal, args.destination)
     print(json.dumps(result, indent=2))
-    if result.get("health_export", {}).get("status") == "ERROR":
+    if (
+        "status_record_error" in result
+        or result.get("health_export", {}).get("status") == "ERROR"
+    ):
         return 1
     return 1 if result.get("status") in ("BLOCKED", "PARTIAL_OR_FAILED") else 0
 

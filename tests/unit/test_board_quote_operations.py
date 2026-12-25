@@ -75,6 +75,69 @@ def test_closed_calendar_never_collects(tmp_path, monkeypatch):
     assert result["status"] == "NOT_DUE"
 
 
+@pytest.mark.parametrize("layout", ["same", "inner", "outer", "git"])
+def test_unsafe_destination_stops_tick_before_local_or_network_io(
+    tmp_path, monkeypatch, capsys, layout
+):
+    root = tmp_path / "archive"
+    reports = root / "reports"
+    reports.mkdir(parents=True)
+    dest = {
+        "same": root,
+        "inner": root / "health",
+        "outer": tmp_path,
+        "git": tmp_path / "checkout",
+    }[layout]
+    dest.mkdir(exist_ok=True)
+    if layout == "git":
+        (dest / ".git").mkdir()
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("invalid storage layout should block before collection")
+
+    monkeypatch.setattr(ops, "readiness", unexpected)
+    monkeypatch.setattr(ops, "run_cycle", unexpected)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "ops",
+            "tick",
+            "--root",
+            str(root),
+            "--calendar",
+            "calendar",
+            "--live",
+            "--record-status",
+            "--health-destination",
+            str(dest),
+        ],
+    )
+    assert ops.main() == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "BLOCKED"
+    assert result["status_record_error"] == "ValueError"
+    assert not list(reports.iterdir())
+    assert not (root / "bronze").exists()
+
+
+@pytest.mark.parametrize("subdir", ["bronze", "reports"])
+def test_linked_archive_subfolder_cannot_point_into_sync(
+    tmp_path, subdir, link_directory
+):
+    root = tmp_path / "archive"
+    dest = tmp_path / "sync"
+    linked = dest / "private"
+    root.mkdir()
+    linked.mkdir(parents=True)
+    link_directory(root / subdir, linked)
+    with pytest.raises(ValueError, match="separate"):
+        ops.scheduled_tick(root, "unused", health_destination=dest)
+    with pytest.raises(ValueError, match="separate"):
+        ops.export_health(root, "unused", dest)
+    assert not list(linked.iterdir())
+
+
 def authorization():
     return {
         "schema_version": "iss-recurring-authorization-v1",
