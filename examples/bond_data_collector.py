@@ -11,6 +11,7 @@ for the selected endpoint.
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import math
 import os
@@ -22,6 +23,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import sleep
 from typing import Any
+from zlib import error as ZlibError
 
 from bond_intelligence.domain.daily_market_session import PriceUnit, VolumeUnit
 from bond_intelligence.domain.source_metadata import SourceMetadata
@@ -38,6 +40,7 @@ from bond_intelligence.infrastructure.market_data.iss_http_transport import (
     SourcePermission,
 )
 from bond_intelligence.infrastructure.market_data.iss_mapper import MappingContext
+from bond_intelligence.infrastructure.market_data.iss_parser import _decode_json
 from bond_intelligence.infrastructure.market_data.iss_quote_bronze import (
     save_quote_snapshot,
 )
@@ -423,6 +426,45 @@ class BondDataCollector:
         return tuple(results)
 
 
+_MAX_REPORT_BYTES = 64 * 1024 * 1024
+
+
+def _json_object(raw: bytes, *, allow_bom: bool = False) -> dict[str, Any]:
+    """Apply the same strict UTF-8, numeric and duplicate-key rules as ISS."""
+    if allow_bom:
+        # Windows PowerShell 5.1 writes a BOM for Set-Content -Encoding UTF8.
+        raw = raw.removeprefix(b"\xef\xbb\xbf")
+    data = _decode_json(raw)
+    if not isinstance(data, dict):
+        raise ValueError("expected a JSON object")
+    return data
+
+
+def _read_report_bytes(folder: Path, name: str) -> bytes:
+    """Read a bounded local JSON or gzip JSON report without modification."""
+    if not isinstance(name, str) or Path(name).name != name:
+        raise ValueError("use a local report filename")
+    path = folder / name
+    if path.resolve().parent != folder.resolve():
+        raise ValueError("report must stay inside its directory")
+    if path.stat().st_size > _MAX_REPORT_BYTES:
+        raise ValueError("report exceeds stored size limit")
+    if name.endswith(".json.gz"):
+        try:
+            with gzip.open(path, "rb") as stream:
+                raw = stream.read(_MAX_REPORT_BYTES + 1)
+        except (EOFError, ZlibError) as exc:
+            raise ValueError("invalid compressed report") from exc
+    elif name.endswith(".json"):
+        with path.open("rb") as stream:
+            raw = stream.read(_MAX_REPORT_BYTES + 1)
+    else:
+        raise ValueError("unsupported report extension")
+    if len(raw) > _MAX_REPORT_BYTES:
+        raise ValueError("report exceeds decoded size limit")
+    return raw
+
+
 def _write_json_atomic(path: Path, value: object) -> None:
     """Write a local summary atomically; never use this for raw Bronze bytes."""
 
@@ -442,8 +484,13 @@ def _write_json_atomic(path: Path, value: object) -> None:
     )
     try:
         with pending:
-            pending.write(payload)
-            pending.write(b"\n")
+            if path.name.endswith(".json.gz"):
+                if len(payload) + 1 > _MAX_REPORT_BYTES:
+                    raise ValueError("report exceeds decoded size limit")
+                pending.write(gzip.compress(payload + b"\n", compresslevel=6, mtime=0))
+            else:
+                pending.write(payload)
+                pending.write(b"\n")
             pending.flush()
             os.fsync(pending.fileno())
         os.replace(pending.name, path)

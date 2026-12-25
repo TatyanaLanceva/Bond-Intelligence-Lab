@@ -1,8 +1,9 @@
 """Synthetic tests for immutable current-quote Bronze storage."""
 
 import errno
+import json
 from datetime import datetime, timedelta, timezone
-from zipfile import ZIP_STORED, ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 import pytest
 
@@ -137,3 +138,64 @@ def test_empty_or_nonbytes_payload_is_rejected(tmp_path, metadata):
         save_quote_snapshot(tmp_path, b"", metadata)
     with pytest.raises(QuoteBronzeStorageError, match="nonempty"):
         save_quote_snapshot(tmp_path, "not bytes", metadata)
+
+
+def test_compressed_version_round_trip_and_legacy_compatibility(tmp_path, metadata):
+    raw = b"synthetic response " * 10000
+    old = save_quote_snapshot(tmp_path, raw, metadata)
+    new = save_quote_snapshot(tmp_path, raw, metadata, compress=True)
+    assert old != new
+    old_path = tmp_path / f"{old}.zip"
+    new_path = tmp_path / f"{new}.zip"
+    with ZipFile(new_path) as archive:
+        assert archive.getinfo("manifest.json").compress_type == ZIP_STORED
+        assert archive.getinfo("response.bin").compress_type == ZIP_DEFLATED
+        assert json.loads(archive.read("manifest.json"))["format_version"] == 2
+    assert new_path.stat().st_size < old_path.stat().st_size
+    assert load_quote_snapshot(tmp_path, old).payload == raw
+    restored = load_quote_snapshot(tmp_path, new)
+    assert restored.payload == raw
+    assert restored.metadata == metadata
+    before = new_path.read_bytes()
+    assert save_quote_snapshot(tmp_path, raw, metadata, compress=True) == new
+    assert new_path.read_bytes() == before
+
+
+def test_compressed_corrupt_payload_is_rejected(tmp_path, metadata, payload):
+    snapshot = save_quote_snapshot(tmp_path, payload, metadata, compress=True)
+    path = tmp_path / f"{snapshot}.zip"
+    with ZipFile(path) as archive:
+        manifest = archive.read("manifest.json")
+    with ZipFile(path, "w") as archive:
+        archive.writestr("manifest.json", manifest)
+        archive.writestr(
+            "response.bin", b"x" * len(payload), compress_type=ZIP_DEFLATED
+        )
+    with pytest.raises(QuoteBronzeStorageError, match="checksum"):
+        load_quote_snapshot(tmp_path, snapshot)
+
+
+def test_compressed_size_limit(tmp_path, metadata, monkeypatch):
+    monkeypatch.setattr(iss_quote_bronze, "_MAX_COMPRESSED_PAYLOAD_BYTES", 10)
+    with pytest.raises(QuoteBronzeStorageError, match="raw size limit"):
+        save_quote_snapshot(tmp_path, b"x" * 11, metadata, compress=True)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_compressed_reader_enforces_size_limit(tmp_path, metadata, monkeypatch):
+    snapshot = save_quote_snapshot(tmp_path, b"x" * 11, metadata, compress=True)
+    monkeypatch.setattr(iss_quote_bronze, "_MAX_COMPRESSED_PAYLOAD_BYTES", 10)
+    with pytest.raises(QuoteBronzeStorageError, match="compressed response"):
+        load_quote_snapshot(tmp_path, snapshot)
+
+
+def test_legacy_manifest_cannot_be_repacked_as_compressed(tmp_path, metadata, payload):
+    snapshot = save_quote_snapshot(tmp_path, payload, metadata)
+    path = tmp_path / f"{snapshot}.zip"
+    with ZipFile(path) as archive:
+        manifest = archive.read("manifest.json")
+    with ZipFile(path, "w") as archive:
+        archive.writestr("manifest.json", manifest)
+        archive.writestr("response.bin", payload, compress_type=ZIP_DEFLATED)
+    with pytest.raises(QuoteBronzeStorageError, match="version 1"):
+        load_quote_snapshot(tmp_path, snapshot)
