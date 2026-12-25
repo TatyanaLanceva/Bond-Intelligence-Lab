@@ -23,9 +23,8 @@ def test_windows_scheduler_preview_constructs_disabled_task(tmp_path):
     auth = data / "authorization.json"
     for path in (calendar, auth):
         path.write_text("{}")
-    script = (
-        Path(__file__).resolve().parents[2] / "scripts" / "register_board_quote_task.ps1"
-    )
+    scripts = Path(__file__).resolve().parents[2] / "scripts"
+    script = scripts / "register_board_quote_task.ps1"
     result = subprocess.run(
         [
             "powershell.exe",
