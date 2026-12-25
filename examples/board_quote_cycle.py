@@ -61,7 +61,14 @@ def _slot(now):
 
 
 def run_cycle(
-    root, evidence, *, collect=run_board, pause=sleep, now=None, compress_reports=False
+    root,
+    evidence,
+    *,
+    collect=run_board,
+    pause=sleep,
+    now=None,
+    compress_reports=False,
+    before_fetch=None,
 ):
     """Keep each board independently; stage only two verified observations."""
     if not isinstance(evidence, str) or not evidence.strip():
@@ -101,6 +108,8 @@ def run_cycle(
                 pause(1)
             entry = {"status": "ERROR"}
             try:
+                if before_fetch is not None:
+                    before_fetch()
                 if compress_reports:
                     path, observed = collect(
                         root, board, evidence, compress_report=True
