@@ -82,13 +82,17 @@ def freshness_summary(rows, as_of):
     }
 
 
-def audit_cycle(root, filename, *, as_of=None):
+def audit_cycle(root, filename, *, as_of=None, at_cycle_end=False):
     """Verify source and stage before reporting age; no network or writes."""
     root = _private_root(Path(root))
     measurement = measure_cycle(root, filename)
     folder = root / "reports"
     journal = json.loads(_read_report_bytes(folder, filename))
     stage = json.loads(_read_report_bytes(folder, journal["stage"]))
+    if at_cycle_end:
+        if as_of is not None:
+            raise ValueError("choose a single audit reference time")
+        as_of = _timestamp(journal["finished_at"])
     as_of = as_of if as_of is not None else datetime.now(timezone.utc)
     return {
         "storage": measurement,
@@ -194,13 +198,16 @@ def main():
     audit = sub.add_parser("audit")
     audit.add_argument("--root", required=True, type=Path)
     audit.add_argument("--journal", required=True)
-    audit.add_argument("--as-of")
+    time_group = audit.add_mutually_exclusive_group()
+    time_group.add_argument("--as-of")
+    time_group.add_argument("--at-cycle-end", action="store_true")
     tick = sub.add_parser("tick")
     tick.add_argument("--root", required=True, type=Path)
     tick.add_argument("--calendar", required=True, type=Path)
     tick.add_argument("--authorization", type=Path)
     tick.add_argument("--live", action="store_true")
     tick.add_argument("--health-destination", type=Path)
+    tick.add_argument("--record-status", action="store_true")
     health = sub.add_parser("health")
     health.add_argument("--root", required=True, type=Path)
     health.add_argument("--journal", required=True)
@@ -208,15 +215,28 @@ def main():
     args = parser.parse_args()
     if args.command == "audit":
         at = _timestamp(args.as_of) if args.as_of else None
-        result = audit_cycle(args.root, args.journal, as_of=at)
-    elif args.command == "tick":
-        result = scheduled_tick(
-            args.root,
-            args.calendar,
-            live=args.live,
-            authorization=args.authorization,
-            health_destination=args.health_destination,
+        result = audit_cycle(
+            args.root, args.journal, as_of=at, at_cycle_end=args.at_cycle_end
         )
+    elif args.command == "tick":
+        try:
+            result = scheduled_tick(
+                args.root,
+                args.calendar,
+                live=args.live,
+                authorization=args.authorization,
+                health_destination=args.health_destination,
+            )
+        except (ValueError, TypeError, OSError, KeyError) as exc:
+            result = {"status": "BLOCKED", "error_type": type(exc).__name__}
+        if args.record_status:
+            folder = _private_root(args.root) / "reports"
+            if not folder.is_dir():
+                raise ValueError("report directory missing")
+            _write_json_atomic(
+                folder / "scheduler-status.json",
+                {**result, "recorded_at": datetime.now(timezone.utc).isoformat()},
+            )
     else:
         result = export_health(args.root, args.journal, args.destination)
     print(json.dumps(result, indent=2))
