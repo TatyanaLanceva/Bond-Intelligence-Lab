@@ -104,3 +104,12 @@ def test_overlapping_windows_rejected(local_setup):
     path.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="overlap"):
         load_calendar(path)
+
+
+@pytest.mark.parametrize("ext", [".json", ".json.gz"])
+def test_existing_stage_blocks_readiness(tmp_path, local_setup, ext):
+    folder, path, _ = local_setup
+    (folder / f"cycle-stage-20300105T1000Z{ext}").write_text("existing")
+    result = readiness(tmp_path, path, now=NOW)
+    assert result["status"] == "BLOCKED"
+    assert result["reason"] == "STAGE_ALREADY_EXISTS"
