@@ -43,7 +43,7 @@ def load_calendar(path):
             raise ValueError("invalid calendar window duration")
         windows.append((start, end))
     windows.sort()
-    for previous, following in zip(windows, windows[1:]):
+    for previous, following in zip(windows[:-1], windows[1:], strict=True):
         if previous[1] > following[0]:
             raise ValueError("calendar windows overlap")
     return windows
