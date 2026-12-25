@@ -128,7 +128,15 @@ def scheduled_tick(root, calendar, *, live=False, authorization=None, now=None):
     if authorization is None:
         raise ValueError("explicit recurring authorization is required")
     evidence = load_authorization(authorization)
-    path, journal = run_cycle(root, evidence, compress_reports=True)
+    deadline = _timestamp(check["window_end"])
+
+    def before_fetch():
+        if datetime.now(timezone.utc) + timedelta(minutes=2) > deadline:
+            raise ValueError("reviewed collection window is closing")
+
+    path, journal = run_cycle(
+        root, evidence, compress_reports=True, before_fetch=before_fetch
+    )
     return {
         "status": journal["status"],
         "journal": path.name,
