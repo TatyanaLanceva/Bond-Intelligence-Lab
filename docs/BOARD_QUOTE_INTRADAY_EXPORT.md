@@ -5,7 +5,9 @@ already verified `OBSERVED_PAIR` board cycle. It performs no MOEX request and
 does not upload to Google Drive.
 
 The contract is independent of the daily Silver export contract
-`bond-market-export-v1`. Its format is `iss-board-intraday-export-v1`.
+`bond-market-export-v1`. New packages use `iss-board-intraday-export-v2`;
+the reader remains compatible with existing `iss-board-intraday-export-v1`
+packages.
 
 ## Input boundary
 
@@ -21,14 +23,23 @@ portfolio, authorization configuration or scheduler diagnostics.
 
 ```text
 intraday-YYYYMMDDTHHMMZ-<sha256-of-manifest>/
-  observations.csv
+  observations.csv.gz
   manifest.json
 ```
 
-`observations.csv` contains one row per `(BOARDID, SECID)` observation in that
-cycle. It includes ISIN, prices, market/yield durations, yields, accrued
-interest, nominal values, currency fields, provider clocks, retrieval time,
-snapshot ID, raw response SHA-256, staging diagnostics and quality flags.
+The v2 `observations.csv.gz` stream is deterministic (fixed gzip metadata and
+compression level). The manifest records SHA-256 and byte counts for both its
+compressed and uncompressed forms. The reader bounds the compressed and
+uncompressed sizes before retaining the CSV in memory. It requires exact CSV
+column order, complete rows, allowed board IDs, source snapshot/response hashes
+and retrieval timestamps matching the manifest.
+
+Each CSV row represents one `(BOARDID, SECID)` observation. It includes ISIN,
+lot size, prices, market/yield durations, yields, accrued interest, nominal and
+currency fields, settlement/maturity dates, available coupon and offer fields,
+volume/trade-count fields, provider clocks, retrieval time, snapshot ID, raw
+response SHA-256, staging diagnostics and quality flags. Missing provider
+fields are never inferred.
 
 For every source field the CSV has a `*_state` and `*_value` pair:
 
@@ -39,8 +50,9 @@ For every source field the CSV has a `*_state` and `*_value` pair:
 This avoids treating a CSV blank as equivalent to either null or zero.
 
 The manifest records the two source snapshot IDs, raw payload SHA-256 values,
-file size/hash, rows and full column order. It retains `coverage=UNKNOWN`,
-`quote_freshness=UNKNOWN` and `executable_price=false`.
+retrieval timestamps, file sizes/hashes, row count and full column order. It
+retains `coverage=UNKNOWN`, `quote_freshness=UNKNOWN` and
+`executable_price=false`.
 
 ## Local build and verification
 
@@ -53,11 +65,12 @@ Windows junctions for the output root.
 .venv\Scripts\python.exe -m examples.board_quote_intraday_export verify D:\BondIntelExports\intraday\intraday-20261225T0400Z-<manifest-sha256>
 ```
 
-Publication is atomic on the local filesystem: `observations.csv` is written
+Publication is atomic on the local filesystem: `observations.csv.gz` is written
 and fsync'ed first; `manifest.json` is written last; the completed directory is
-then renamed into place. A repeated identical export returns the existing
-package. Any different package for the same cycle slot, or any damaged existing
-package, is rejected.
+then renamed into place. A per-cycle-slot local lock covers validation,
+conflict detection and publication; verification uses the same slot lock. A
+repeated identical export returns the existing package. Any different package
+for the same cycle slot, or any damaged existing package, is rejected.
 
 ## Private cloud transfer
 
