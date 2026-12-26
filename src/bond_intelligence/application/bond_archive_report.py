@@ -111,9 +111,16 @@ def _fields(row: Mapping[str, object], fields: tuple[str, ...]) -> dict[str, obj
     return result
 
 
-def _current(
-    summary: dict[str, Any], bronze_root: Path, profile: MoexIssSourceProfile
+def verify_current_record(
+    summary: dict[str, Any],
+    bronze_root: Path,
+    profile: MoexIssSourceProfile,
+    *,
+    include_market_context: bool = False,
 ) -> dict[str, Any]:
+    """Verify one collector record before projecting its board-matched fields."""
+    if summary.get("error") is not None or profile.market != "bonds":
+        raise ArchiveAnalysisError("Expected a successful bond quote")
     secid = _required_text(summary, "secid")
     boardid = _required_text(summary, "boardid")
     bronze_id = _required_text(summary, "bronze_snapshot_id")
@@ -142,6 +149,20 @@ def _current(
         fields = _CURRENT_FIELDS
         if name == "securities":
             fields += _REFERENCE_FIELDS
+            if include_market_context:
+                fields += ("PREVDATE",)
+        if include_market_context and name == "marketdata":
+            fields += (
+                "LOW",
+                "HIGH",
+                "NUMTRADES",
+                "VOLTODAY",
+                "TRADEDATE",
+                "TRADINGSESSION",
+                "TIME",
+                "UPDATETIME",
+                "SYSTIME",
+            )
         result[f"{name}_matched"] = name in rows
         result[name] = _fields(rows.get(name, {}), fields)
     return result
@@ -206,12 +227,15 @@ def _observations(silver: SilverDataset) -> dict[str, Any]:
     }
 
 
-def _history(
+def verify_history_record(
     summary: dict[str, Any],
     bronze_root: Path,
     silver_root: Path,
     profile: MoexIssSourceProfile,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], SilverDataset]:
+    """Return the audited metadata and precisely the sessions replayed below."""
+    if summary.get("error") is not None or profile.market != "bonds":
+        raise ArchiveAnalysisError("Expected a successful bond history")
     secid = _required_text(summary, "secid")
     boardid = _required_text(summary, "boardid")
     start = _required_text(summary, "from_date")
@@ -250,8 +274,7 @@ def _history(
         "silver_snapshot_id": silver_id,
         "page_count": len(bronze.pages.payloads),
         "mapping_source": "manifest" if context else "legacy_silver",
-        **_observations(silver),
-    }
+    }, silver
 
 
 def analyze_archives(
@@ -273,7 +296,8 @@ def analyze_archives(
         raise ArchiveAnalysisError(
             "Current and history summaries identify different instruments"
         )
-    return {
-        "current": _current(current, Path(bronze_root), profile),
-        "history": _history(history, Path(bronze_root), Path(silver_root), profile),
-    }
+    quote = verify_current_record(current, Path(bronze_root), profile)
+    record, silver = verify_history_record(
+        history, Path(bronze_root), Path(silver_root), profile
+    )
+    return {"current": quote, "history": {**record, **_observations(silver)}}

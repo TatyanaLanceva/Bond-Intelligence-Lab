@@ -12,7 +12,7 @@ from pathlib import Path
 from shutil import disk_usage
 from zlib import compress
 
-from examples.board_quote_audit import verify_board_report
+from examples.board_quote_audit import _same_json, verify_board_report
 from examples.board_quote_cycle import (
     MAX_BOARD_SKEW_SECONDS,
     MIN_INTERVAL_SECONDS,
@@ -144,7 +144,9 @@ def load_verified_cycle(root, filename):
             raise ValueError("recorded board skew differs from Bronze")
     stage_raw = _read_report_bytes(folder, stage_name)
     rebuilt = build_stage(reports)
-    if _json_object(stage_raw) != rebuilt or journal["summary"] != rebuilt["summary"]:
+    if not _same_json(_json_object(stage_raw), rebuilt) or not _same_json(
+        journal["summary"], rebuilt["summary"]
+    ):
         raise ValueError("stage differs from verified inputs")
     stage_size = _json_size(folder, stage_name, stage_raw)
     journal_size = _json_size(folder, filename, journal_raw)

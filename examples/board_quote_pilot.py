@@ -32,12 +32,15 @@ from examples.bond_data_collector import (
 )
 from examples.fast_quote_pilot import (
     MARKET_FIELDS,
+    MARKET_FIELDS_V1,
     SECURITY_FIELDS,
     YIELD_FIELDS,
     _fields,
 )
 
 BOARDS = ("TQOB", "TQCB")
+BOARD_SCHEMA_V1 = "iss-board-pilot-v1"
+BOARD_SCHEMA_V2 = "iss-board-pilot-v2"
 MAX_BYTES = 4 * 1024 * 1024
 MAX_ROWS = 10000
 
@@ -60,8 +63,12 @@ def _index(table, board, *, allow_boardless=False):
     return result
 
 
-def inspect_board(payload, *, board, retrieved_at):
+def inspect_board(payload, *, board, retrieved_at, schema_version=BOARD_SCHEMA_V2):
     """Report observed coverage; absent cursors do not establish completeness."""
+    if schema_version not in (BOARD_SCHEMA_V1, BOARD_SCHEMA_V2):
+        raise ValueError("unsupported board schema")
+    legacy = schema_version == BOARD_SCHEMA_V1
+    fields = MARKET_FIELDS_V1 if legacy else MARKET_FIELDS
     if board not in BOARDS:
         raise ValueError("unsupported pilot board")
     if retrieved_at.tzinfo is None or retrieved_at.utcoffset() is None:
@@ -112,7 +119,7 @@ def inspect_board(payload, *, board, retrieved_at):
         {
             "secid": secid,
             "boardid": board,
-            "marketdata": _fields(market.get(secid), MARKET_FIELDS),
+            "marketdata": _fields(market.get(secid), fields),
             "securities": _fields(securities.get(secid), SECURITY_FIELDS),
             "marketdata_yields": _fields(yields.get(secid), YIELD_FIELDS),
             "freshness": "UNKNOWN",
@@ -121,6 +128,7 @@ def inspect_board(payload, *, board, retrieved_at):
         for secid in sorted(securities.keys() | market.keys())
     ]
     return {
+        **({} if legacy else {"schema_version": schema_version}),
         "boardid": board,
         "retrieved_at": retrieved_at.isoformat(),
         "scope": "single_board_response",
@@ -167,7 +175,7 @@ def run_board(
         "moex_iss",
         f"board-current:{board}",
         retrieved,
-        schema_version="iss-board-pilot-v1",
+        schema_version=BOARD_SCHEMA_V2,
         provenance=endpoint,
     )
     bronze = root / "bronze"
@@ -177,6 +185,7 @@ def run_board(
         report = inspect_board(snapshot.payload, board=board, retrieved_at=retrieved)
     except (ValueError, TypeError) as exc:
         report = {
+            "schema_version": BOARD_SCHEMA_V2,
             "boardid": board,
             "status": "ERROR",
             "coverage": "UNKNOWN",

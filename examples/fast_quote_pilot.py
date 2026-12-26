@@ -24,7 +24,8 @@ from examples.bond_data_collector import (
     _write_json_atomic,
 )
 
-MARKET_FIELDS = (
+# Retain the original projection for replay of archived v1 board reports.
+MARKET_FIELDS_V1 = (
     "LAST",
     "BID",
     "OFFER",
@@ -42,6 +43,7 @@ MARKET_FIELDS = (
     "TRADEDATE",
     "TRADINGSTATUS",
 )
+MARKET_FIELDS = MARKET_FIELDS_V1 + ("LOW", "HIGH", "TRADINGSESSION")
 SECURITY_FIELDS = (
     "ISIN",
     "FACEVALUE",

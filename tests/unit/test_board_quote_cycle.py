@@ -12,6 +12,7 @@ from examples import board_quote_cycle as cycle
 from examples import board_quote_operations as ops
 from examples import board_quote_pilot as pilot
 from examples import board_quote_storage_audit as storage
+from examples import bond_price_monitor as prices
 from examples.board_quote_pilot import run_board
 from examples.board_quote_storage_audit import measure_cycle
 from examples.bond_data_collector import _read_report_bytes, _write_json_atomic
@@ -96,6 +97,24 @@ def test_cycle_saves_verified_pair_and_prevents_repeat(tmp_path):
             tmp_path, "fixture", collect=collector(calls), pause=pauses.append, now=NOW
         )
     assert calls == ["TQOB", "TQCB"]
+
+
+def test_price_monitor_consumes_only_verified_cycles(tmp_path, capsys):
+    target, journal = cycle.run_cycle(
+        tmp_path, "fixture", collect=collector([]), pause=lambda _: None, now=NOW
+    )
+    args = ["--root", str(tmp_path), "--journal", target.name]
+    assert prices.main(args) == 0
+    rows = json.loads(capsys.readouterr().out)["rows"]
+    assert {row["boardid"] for row in rows} == set(pilot.BOARDS)
+    assert all(row["day_low"] is None for row in rows)
+    stage = target.parent / journal["stage"]
+    data = json.loads(stage.read_text())
+    data["rows"][0]["low_raw"] = data["rows"][0]["last_raw"]
+    _write_json_atomic(stage, data)
+    with pytest.raises(SystemExit):
+        prices.main(args)
+    assert not capsys.readouterr().out
 
 
 @pytest.mark.parametrize("failed_board", ["TQOB", "TQCB"])

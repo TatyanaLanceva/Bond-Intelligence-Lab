@@ -110,7 +110,7 @@ def test_rebuild_verified_archive_and_reject_report_edit(tmp_path):
             "moex_iss",
             "board-current:TQOB",
             NOW,
-            schema_version="fixture",
+            schema_version="iss-board-pilot-v2",
         ),
     )
     report = inspect_board(payload, board="TQOB", retrieved_at=NOW)
