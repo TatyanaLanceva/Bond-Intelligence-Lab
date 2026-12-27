@@ -33,8 +33,7 @@ _SCHEMA = {
         "kind TEXT NOT NULL, site TEXT NOT NULL, slot TEXT, evidence TEXT)"
     ),
     "one_active": (
-        "CREATE UNIQUE INDEX one_active ON cycles(status) "
-        "WHERE status='STARTED'"
+        "CREATE UNIQUE INDEX one_active ON cycles(status) WHERE status='STARTED'"
     ),
 }
 
@@ -199,9 +198,7 @@ class CollectionState:
         with self._transaction(now) as (db, at, state):
             slot = self._owned(db, state, site, token)
             rows = dict(
-                db.execute(
-                    "SELECT board,result FROM requests WHERE slot=?", (slot,)
-                )
+                db.execute("SELECT board,result FROM requests WHERE slot=?", (slot,))
             )
             if board in rows or any(value is None for value in rows.values()):
                 raise StateError("request already attempted or unresolved")
@@ -244,9 +241,7 @@ class CollectionState:
         with self._transaction(now) as (db, at, state):
             slot = self._owned(db, state, site, token)
             rows = dict(
-                db.execute(
-                    "SELECT board,result FROM requests WHERE slot=?", (slot,)
-                )
+                db.execute("SELECT board,result FROM requests WHERE slot=?", (slot,))
             )
             if set(rows) != set(BOARDS) or None in rows.values():
                 raise StateError("cycle has incomplete or uncertain requests")

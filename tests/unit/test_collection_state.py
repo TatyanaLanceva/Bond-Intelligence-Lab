@@ -226,6 +226,4 @@ def test_schema_tamper_fails_closed(database):
 def test_git_tree_is_not_an_allowed_state_location(tmp_path):
     (tmp_path / ".git").mkdir()
     with pytest.raises(StateError, match="outside Git"):
-        initialize(
-            tmp_path / "state.sqlite", site="cloud", now=NOW, evidence=EVIDENCE
-        )
+        initialize(tmp_path / "state.sqlite", site="cloud", now=NOW, evidence=EVIDENCE)
