@@ -13,6 +13,7 @@ import os
 import re
 import stat
 import time
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
@@ -20,18 +21,22 @@ from io import BytesIO, StringIO, TextIOWrapper
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from bond_intelligence.infrastructure.market_data.iss_parser import parse_iss_response
 from examples.board_quote_audit import verify_board_report
-from examples.board_quote_pilot import BOARDS, _outside_git, _private_root
+from examples.board_quote_cycle import _slot
+from examples.board_quote_pilot import BOARDS, _index, _outside_git, _private_root
 from examples.board_quote_storage_audit import load_verified_cycle
 from examples.bond_data_collector import _read_report_bytes
 
 FORMAT_VERSION_V1 = "iss-board-intraday-export-v1"
-FORMAT_VERSION = "iss-board-intraday-export-v2"
+FORMAT_VERSION_V2 = "iss-board-intraday-export-v2"
+FORMAT_VERSION = "iss-board-intraday-export-v3"
 _MANIFEST = "manifest.json"
 _OBSERVATIONS_V1 = "observations.csv"
 _OBSERVATIONS = "observations.csv.gz"
 _MEMBERS_BY_VERSION = {
     FORMAT_VERSION_V1: (_OBSERVATIONS_V1, _MANIFEST),
+    FORMAT_VERSION_V2: (_OBSERVATIONS, _MANIFEST),
     FORMAT_VERSION: (_OBSERVATIONS, _MANIFEST),
 }
 _MAX_OBSERVATIONS_BYTES = 16 * 1024 * 1024
@@ -43,7 +48,7 @@ _SLOT = re.compile(r"\d{8}T\d{4}Z")
 _SHA256 = re.compile(r"[a-f0-9]{64}")
 _STATES = {"MISSING", "NULL", "VALUE"}
 
-_RAW_FIELDS = (
+_RAW_FIELDS_V2 = (
     ("security", "ISIN", "isin"),
     ("security", "LOTSIZE", "lot_size"),
     ("security", "FACEVALUE", "face_value"),
@@ -80,6 +85,12 @@ _RAW_FIELDS = (
     ("yield", "EFFECTIVEYIELD", "effective_yield"),
     ("yield", "DURATION", "yield_duration"),
     ("yield", "SYSTIME", "yield_system_time"),
+)
+_RAW_FIELDS = _RAW_FIELDS_V2 + (
+    ("market", "LOW", "low"),
+    ("market", "HIGH", "high"),
+    ("market", "TRADINGSESSION", "trading_session"),
+    ("security", "PREVDATE", "previous_date"),
 )
 _RAW_FIELDS_V1 = (
     ("security", "ISIN", "isin"),
@@ -133,7 +144,21 @@ def _columns(raw_fields: tuple[tuple[str, str, str], ...]) -> tuple[str, ...]:
 
 
 _COLUMNS_V1 = _columns(_RAW_FIELDS_V1)
+_COLUMNS_V2 = _columns(_RAW_FIELDS_V2)
 _COLUMNS = _columns(_RAW_FIELDS)
+_SCHEMAS = {
+    FORMAT_VERSION_V1: (_COLUMNS_V1, _RAW_FIELDS_V1),
+    FORMAT_VERSION_V2: (_COLUMNS_V2, _RAW_FIELDS_V2),
+    FORMAT_VERSION: (_COLUMNS, _RAW_FIELDS),
+}
+_SUMMARY_FIELDS = (
+    "low",
+    "high",
+    "trade_date",
+    "previous_date",
+    "trading_session",
+    "number_of_trades",
+)
 
 
 def _is_link(path: Path) -> bool:
@@ -227,6 +252,22 @@ def _field_value(block: dict | None, key: str) -> tuple[str, str]:
     return "VALUE", str(value)
 
 
+def _source_report(report: dict, payload: bytes) -> dict:
+    """Recover fields omitted by older board projections, keyed by board and SECID."""
+    board = report["boardid"]
+    # Replay the verified bytes, never rewrite the archived report or its stage.
+    # Keep only fields in the export contract. Never fill gaps from another row.
+    rows = {row["secid"]: dict(row) for row in report["rows"]}
+    for block, group in (("marketdata", "market"), ("securities", "security")):
+        source = _index(parse_iss_response(payload, block=block).table, board)
+        if source.keys() != rows.keys() or len(rows) != len(report["rows"]):
+            raise ValueError("board report keys differ from verified snapshot")
+        allowed = {key for kind, key, _ in _RAW_FIELDS if kind == group}
+        for secid, raw in source.items():
+            rows[secid][block] = {k: raw[k] for k in allowed if k in raw}
+    return {**report, "rows": list(rows.values())}
+
+
 def _report_inputs(root: Path, journal: dict) -> dict[str, tuple[dict, bytes]]:
     """Reopen each report and exact Bronze payload after cycle-level verification."""
     result = {}
@@ -239,7 +280,7 @@ def _report_inputs(root: Path, journal: dict) -> dict[str, tuple[dict, bytes]]:
         )
         if report["snapshot_id"] != entry["snapshot_id"]:
             raise ValueError("cycle report snapshot mismatch")
-        result[board] = report, snapshot.payload
+        result[board] = _source_report(report, snapshot.payload), snapshot.payload
     return result
 
 
@@ -248,10 +289,12 @@ def _rows(verified, reports: dict[str, tuple[dict, bytes]]) -> list[dict[str, st
     stage_rows = verified.stage.get("rows")
     if not isinstance(stage_rows, list) or not stage_rows:
         raise ValueError("verified cycle has no staged observations")
+    if set(reports) != set(BOARDS):
+        raise ValueError("expected both verified board reports")
     by_key = {}
     report_metadata = {}
     for board, (report, payload) in reports.items():
-        if board not in BOARDS or report.get("boardid") != board:
+        if report.get("boardid") != board or not report.get("rows"):
             raise ValueError("unexpected verified report input")
         report_metadata[board] = {
             "snapshot_id": report["snapshot_id"],
@@ -269,7 +312,7 @@ def _rows(verified, reports: dict[str, tuple[dict, bytes]]) -> list[dict[str, st
         secid = stage.get("secid")
         if board not in BOARDS or not isinstance(secid, str) or not secid:
             raise ValueError("invalid staged observation key")
-        source = by_key.get((board, secid))
+        source = by_key.pop((board, secid), None)
         source_snapshot_id = report_metadata[board]["snapshot_id"]
         if source is None or stage.get("source_snapshot_id") != source_snapshot_id:
             raise ValueError("stage row does not match verified report")
@@ -303,7 +346,7 @@ def _rows(verified, reports: dict[str, tuple[dict, bytes]]) -> list[dict[str, st
             row[f"{name}_state"] = state
             row[f"{name}_value"] = value
         result.append(row)
-    if len(result) != len(by_key):
+    if by_key:
         raise ValueError("staging/report observation coverage differs")
     return sorted(result, key=lambda row: (row["boardid"], row["secid"]))
 
@@ -329,7 +372,7 @@ def _gzip_bytes(payload: bytes) -> bytes:
 def build_intraday_bundle(
     verified, reports: dict[str, tuple[dict, bytes]]
 ) -> dict[str, bytes]:
-    """Build one deterministic v2 package from a verified two-board cycle."""
+    """Build v3 from a verified cycle and its Bronze-enriched _report_inputs."""
     journal = verified.journal
     if journal.get("status") != "OBSERVED_PAIR":
         raise ValueError("expected an observed pair")
@@ -343,7 +386,7 @@ def build_intraday_bundle(
         raise ValueError("unexpected cycle semantic flags")
     started = _timestamp(journal.get("started_at"))
     finished = _timestamp(journal.get("finished_at"))
-    if finished < started:
+    if finished < started or _slot(started) != slot:
         raise ValueError("invalid cycle chronology")
     rows = _rows(verified, reports)
     observations = _csv_bytes(rows)
@@ -392,13 +435,10 @@ def build_intraday_bundle(
 
 def _manifest_contract(manifest: dict) -> tuple[str, tuple[str, ...], tuple, str]:
     version = manifest.get("format_version")
-    if version not in _MEMBERS_BY_VERSION:
+    if not isinstance(version, str) or version not in _SCHEMAS:
         raise ValueError("unsupported intraday format version")
-    observation_name = (
-        _OBSERVATIONS_V1 if version == FORMAT_VERSION_V1 else _OBSERVATIONS
-    )
-    columns = _COLUMNS_V1 if version == FORMAT_VERSION_V1 else _COLUMNS
-    raw_fields = _RAW_FIELDS_V1 if version == FORMAT_VERSION_V1 else _RAW_FIELDS
+    observation_name = _MEMBERS_BY_VERSION[version][0]
+    columns, raw_fields = _SCHEMAS[version]
     expected_keys = {
         "format_version",
         "status",
@@ -431,7 +471,7 @@ def _manifest_contract(manifest: dict) -> tuple[str, tuple[str, ...], tuple, str
         raise ValueError("invalid intraday manifest contract")
     started = _utc_timestamp(manifest.get("cycle_started_at"))
     finished = _utc_timestamp(manifest.get("cycle_finished_at"))
-    if finished < started:
+    if finished < started or _slot(started) != slot:
         raise ValueError("invalid intraday manifest chronology")
     return observation_name, columns, raw_fields, slot
 
@@ -523,7 +563,7 @@ def _validate_csv(
     manifest: dict,
     slot: str,
     sources: dict,
-) -> None:
+) -> dict:
     try:
         stream = TextIOWrapper(BytesIO(observations), encoding="utf-8", newline="")
         reader = csv.reader(stream, strict=True)
@@ -536,7 +576,7 @@ def _validate_csv(
     finished = manifest["cycle_finished_at"]
     expected_rows = manifest["observation_count"]
     keys = set()
-    count = 0
+    counts = {board: Counter() for board in BOARDS}
     try:
         for values in reader:
             if len(values) != len(columns):
@@ -580,14 +620,34 @@ def _validate_csv(
                 if state != "VALUE" and value:
                     raise ValueError("non-value state has a serialized value")
             keys.add(key)
-            count += 1
+            counts[board]["rows"] += 1
+            for name in _SUMMARY_FIELDS:
+                state = row.get(f"{name}_state", "NOT_EXPORTED")
+                counts[board][name, state] += 1
     except (UnicodeDecodeError, csv.Error, json.JSONDecodeError) as exc:
         raise ValueError("invalid observations CSV") from exc
-    if count != expected_rows:
+    if len(keys) != expected_rows:
         raise ValueError("observation count differs")
+    if any(not values["rows"] for values in counts.values()):
+        raise ValueError("observations missing for a board")
+    return {
+        board: {
+            "rows": values["rows"],
+            "fields": {
+                name: {
+                    state: values[name, state]
+                    for state in ("VALUE", "NULL", "MISSING", "NOT_EXPORTED")
+                }
+                for name in _SUMMARY_FIELDS
+            },
+        }
+        for board, values in counts.items()
+    }
 
 
-def _validate(payloads: dict[str, bytes]) -> tuple[str, str]:
+def _validate(
+    payloads: dict[str, bytes], *, summary: dict | None = None
+) -> tuple[str, str]:
     if _MANIFEST not in payloads:
         raise ValueError("intraday manifest is missing")
     manifest_raw = payloads[_MANIFEST]
@@ -601,18 +661,22 @@ def _validate(payloads: dict[str, bytes]) -> tuple[str, str]:
     if not 1 <= len(observations_payload) <= _MAX_OBSERVATIONS_BYTES:
         raise ValueError("invalid observations size")
     expected = manifest["files"][observation_name]
-    if type(expected.get("rows")) is not int or expected["rows"] <= 0:
+    if (
+        not isinstance(expected, dict)
+        or type(expected.get("rows")) is not int
+        or expected["rows"] <= 0
+    ):
         raise ValueError("invalid observations row count")
     if expected["rows"] != manifest["observation_count"]:
         raise ValueError("manifest observation count differs")
-    if manifest["format_version"] == FORMAT_VERSION:
-        observations = _decompress_limited(observations_payload, expected)
-    else:
+    if manifest["format_version"] == FORMAT_VERSION_V1:
         observations = _v1_observations(observations_payload, expected)
+    else:
+        observations = _decompress_limited(observations_payload, expected)
     started = _utc_timestamp(manifest["cycle_started_at"])
     finished = _utc_timestamp(manifest["cycle_finished_at"])
     sources = _validate_sources(manifest, started, finished)
-    _validate_csv(
+    boards = _validate_csv(
         observations,
         columns=columns,
         raw_fields=raw_fields,
@@ -620,6 +684,13 @@ def _validate(payloads: dict[str, bytes]) -> tuple[str, str]:
         slot=slot,
         sources=sources,
     )
+    if summary is not None:
+        summary.update(
+            format_version=manifest["format_version"],
+            cycle_slot_utc=slot,
+            observation_count=manifest["observation_count"],
+            boards=boards,
+        )
     return slot, f"intraday-{slot}-{sha256(manifest_raw).hexdigest()}"
 
 
@@ -672,7 +743,9 @@ def _package_entries(path: Path) -> set[str]:
         raise ValueError("cannot enumerate intraday package") from exc
 
 
-def _read_intraday_bundle(path: Path) -> dict[str, bytes]:
+def _read_intraday_bundle(
+    path: Path, *, summary: dict | None = None
+) -> dict[str, bytes]:
     """Read a package while its caller already holds the cycle-slot lock."""
     path = Path(path)
     if _BUNDLE.fullmatch(path.name) is None:
@@ -680,35 +753,40 @@ def _read_intraday_bundle(path: Path) -> dict[str, bytes]:
     directory = _safe_directory(path)
     manifest_raw = _read_regular_file_limited(directory, _MANIFEST, _MAX_MANIFEST_BYTES)
     manifest = _json_object(manifest_raw)
-    if manifest.get("format_version") not in _MEMBERS_BY_VERSION:
-        raise ValueError("unsupported intraday format version")
+    observation_name, _, _, _ = _manifest_contract(manifest)
     expected_members = set(_MEMBERS_BY_VERSION[manifest["format_version"]])
     if _package_entries(directory) != expected_members:
         raise ValueError("unexpected intraday package contents")
-    observation_name = next(name for name in expected_members if name != _MANIFEST)
     payloads = {
         _MANIFEST: manifest_raw,
         observation_name: _read_regular_file_limited(
             directory, observation_name, _MAX_OBSERVATIONS_BYTES
         ),
     }
-    _, expected = _validate(payloads)
+    pending = {} if summary is not None else None
+    _, expected = _validate(payloads, summary=pending)
     if path.name != expected:
         raise ValueError("intraday package digest differs")
+    if summary is not None:
+        summary.update(pending)
     return payloads
 
 
-def read_intraday_bundle(path: Path) -> dict[str, bytes]:
-    """Read a v1 or v2 package under the corresponding cycle-slot lock."""
+def read_intraday_bundle(
+    path: Path, *, summary: dict | None = None
+) -> dict[str, bytes]:
+    """Read a v1, v2 or v3 package under the corresponding cycle-slot lock."""
     path = Path(path)
     match = _BUNDLE.fullmatch(path.name)
     if match is None:
         raise ValueError("invalid intraday package directory")
     with _slot_lock(path.parent, match.group(1)):
-        return _read_intraday_bundle(path)
+        return _read_intraday_bundle(path, summary=summary)
 
 
 def _separate_output(root: Path, output_root: Path) -> Path:
+    if _has_link_component(output_root):
+        raise ValueError("intraday output root must not contain links")
     output_root = _outside_git(output_root)
     for folder in (root, root / "bronze", root / "reports"):
         local = folder.resolve()
@@ -826,14 +904,26 @@ def main() -> int:
     build.add_argument("--output-root", required=True, type=Path)
     verify = commands.add_parser("verify")
     verify.add_argument("package", type=Path)
+    for subcommand in (build, verify):
+        subcommand.add_argument(
+            "--summary",
+            action="store_true",
+            help="Verify on disk and show only field counts and cycle metadata",
+        )
     args = parser.parse_args()
     try:
         if args.command == "build":
             package = export_cycle(args.root, args.journal, args.output_root)
+        else:
+            package = args.package
+        if args.summary:
+            result = {"status": "VERIFIED"}
+            read_intraday_bundle(package, summary=result)
+        elif args.command == "build":
             result = {"package": str(package)}
         else:
-            read_intraday_bundle(args.package)
-            result = {"package": str(args.package), "status": "VERIFIED"}
+            read_intraday_bundle(package)
+            result = {"package": str(package), "status": "VERIFIED"}
     except (OSError, ValueError, TypeError, csv.Error) as exc:
         parser.error(f"Cannot process local intraday package: {type(exc).__name__}")
     print(json.dumps(result, sort_keys=True))

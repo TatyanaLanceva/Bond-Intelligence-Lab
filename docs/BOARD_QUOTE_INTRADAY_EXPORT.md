@@ -1,25 +1,98 @@
-# Verified board-cycle intraday export
+# Внутридневная выгрузка одного цикла по двум доскам
 
-`examples.board_quote_intraday_export` creates one immutable local package per
-already verified `OBSERVED_PAIR` board cycle. It performs no MOEX request and
-does not upload to Google Drive.
+Команда `examples.board_quote_intraday_export` создаёт локальный пакет
+для одного сохранённого цикла TQOB и TQCB со статусом `OBSERVED_PAIR`.
+Она работает без запросов к бирже, не использует ключи доступа,
+не меняет расписание и не отправляет файлы в облако.
 
-The contract is independent of the daily Silver export contract
-`bond-market-export-v1`. New packages use `iss-board-intraday-export-v2`;
-the reader remains compatible with existing `iss-board-intraday-export-v1`
-packages.
+## Построение и проверка одной командой
 
-## Input boundary
+Выполняйте из корня проекта в Windows CMD или PowerShell. Нужны установленный
+пакет в виртуальной среде Python 3.11 и существующий локальный архив.
+Подставьте путь к папке с `bronze` и `reports`, имя журнала из `reports`
+и отдельную приватную папку для v3 за пределами Git и архива.
 
-The exporter starts with `load_verified_cycle`, which validates the journal,
-stage, board reports and linked Bronze snapshots. It then reopens the verified
-reports and exact linked raw snapshot payloads to retain source-field state.
+```cmd
+.\.venv\Scripts\python.exe -m examples.board_quote_intraday_export build --root ..\private-board-pilot --journal cycle-20260103T1000Z.json --output-root ..\private-intraday-v3 --summary
+```
 
-Only one existing cycle journal is accepted. A package does not copy an
-accumulated market history, a Bronze ZIP, raw `response.bin`, a database,
-portfolio, authorization configuration or scheduler diagnostics.
+С параметром `--summary` программа заново читает готовый пакет с диска.
+При успешной проверке результат содержит `status=VERIFIED`. Без параметра
+команда `build` возвращает путь к пакету. Уже созданный пакет можно проверить
+отдельно без исходных архивов. Пример для PowerShell
 
-## Package
+```powershell
+$package = Read-Host "Полный путь к папке пакета intraday-..."
+.\.venv\Scripts\python.exe -m examples.board_quote_intraday_export verify $package --summary
+```
+
+Команда `verify` без параметра `--summary` печатает статус и путь.
+Нужен доступ на запись в родительский каталог для временной блокировки.
+При ошибке команда завершается с кодом 2. Предыдущий файл не подтверждает
+успех текущей операции.
+
+## Как проверить минимумы без раскрытия цен
+
+| Поле ISS | Префикс в CSV | Значение |
+|---|---|---|
+| marketdata.LOW | low | Минимальная цена в снимке |
+| marketdata.HIGH | high | Максимальная цена в снимке |
+| marketdata.TRADEDATE | trade_date | Торговая дата из рыночной строки |
+| marketdata.TRADINGSESSION | trading_session | Код торговой сессии из этой строки |
+| securities.PREVDATE | previous_date | Предыдущая дата из справочника |
+| marketdata.NUMTRADES | number_of_trades | Число сделок в снимке |
+
+Экспорт сохраняет поля независимо. PREVDATE, дата получения и время сервера
+не заполняют пустую TRADEDATE. Уровень LOW без даты нельзя выдавать за
+минимум сегодняшних торгов. Для минимума за PREVDATE нужна строка истории
+за эту дату. Отсутствие OFFER не доказывает ноль сделок. В выгрузке остаются
+все строки обеих досок, фильтрация выполняется в аналитическом отчёте.
+
+Сводка `--summary` содержит версию формата, временной интервал цикла в UTC,
+число строк и счётчики состояний каждого поля по доскам. Коды выпусков,
+значения и локальные пути в сводку не попадают. Состояние `NOT_EXPORTED`
+в сводке означает, что старая версия формата не содержала этот столбец.
+Счётчик VALUE учитывает и нули. Счётчики разных полей не доказывают, что
+значения получены в одних и тех же строках, относятся к нужной дате или
+доступны для исполнения заявки.
+
+## Совместимость и повторная выгрузка
+
+Новые пакеты получают версию `iss-board-intraday-export-v3`. Программа
+проверяет все три версии по их собственным схемам. Формат дневного экспорта
+Silver `bond-market-export-v1` остаётся отдельным.
+
+| Версия | Файл данных | Столбцов | Изменения |
+|---|---|---:|---|
+| v1 | `observations.csv` | 60 | Основные котировки и справочные поля |
+| v2 | `observations.csv.gz` | 86 | Лот, купоны, объёмы и число сделок |
+| v3 | `observations.csv.gz` | 94 | LOW, HIGH, TRADINGSESSION и PREVDATE |
+
+Для повторного экспорта старого цикла в v3 используйте отдельную папку.
+Разные пакеты за один интервал в одной папке конфликтуют. Прежние пакеты
+не обновляются на месте. Для восстановления полей нужны исходные архивы
+Bronze и соответствующий журнал. Локальная версия программы должна уметь
+проверять версию отчёта доски и промежуточной таблицы этого цикла.
+
+## Откуда берутся значения
+
+Сначала `load_verified_cycle` проверяет журнал, промежуточную таблицу,
+отчёты и связанные снимки Bronze. Затем программа повторно открывает
+проверенные отчёты и исходные байты, сверяет идентификаторы снимков.
+Она сопоставляет строки `marketdata` и `securities` с отчётом по паре
+BOARDID и SECID независимо от порядка. Это позволяет восстановить доступные
+в ответе поля, которые ранние отчёты не сохраняли. Дубли, несовпадение
+ключей или отсутствие строк одной из досок останавливают выгрузку.
+
+Одна строка CSV соответствует одной паре. Среди полей есть ISIN, размер
+лота, цены, доходность, дюрация, НКД, номинал, валюты, даты расчётов,
+погашения и оферты, купоны, объём и число сделок, время источника и время
+получения, идентификатор снимка, SHA-256 исходных байтов, диагностика
+и отметки качества. Для каждого поля источника сохраняются `*_state` и
+`*_value`. Отсутствующий ключ даёт `MISSING`, явный JSON null даёт `NULL`,
+переданное значение даёт `VALUE` с текстовым представлением, включая ноль.
+
+## Состав и целостность пакета
 
 ```text
 intraday-YYYYMMDDTHHMMZ-<sha256-of-manifest>/
@@ -27,54 +100,27 @@ intraday-YYYYMMDDTHHMMZ-<sha256-of-manifest>/
   manifest.json
 ```
 
-The v2 `observations.csv.gz` stream is deterministic (fixed gzip metadata and
-compression level). The manifest records SHA-256 and byte counts for both its
-compressed and uncompressed forms. The reader bounds the compressed and
-uncompressed sizes before retaining the CSV in memory. It requires exact CSV
-column order, complete rows, allowed board IDs, source snapshot/response hashes
-and retrieval timestamps matching the manifest.
+В версиях v2 и v3 параметры gzip фиксированы. Манифест содержит число
+строк, порядок столбцов, идентификаторы двух снимков, время получения,
+длины и SHA-256 исходных ответов, размеры и SHA-256 файла до и после
+сжатия. При чтении действуют ограничения в 16 МиБ для каждого представления
+CSV и 256 КиБ для манифеста. Проверяются порядок и полнота столбцов,
+пары ключей, принадлежность строк своим источникам и соответствие интервала
+в UTC началу цикла. Флаги `coverage=UNKNOWN`, `quote_freshness=UNKNOWN`
+и `executable_price=false` сохраняются. Проверка целостности не устанавливает
+свежесть котировки или подлинность источника.
 
-Each CSV row represents one `(BOARDID, SECID)` observation. It includes ISIN,
-lot size, prices, market/yield durations, yields, accrued interest, nominal and
-currency fields, settlement/maturity dates, available coupon and offer fields,
-volume/trade-count fields, provider clocks, retrieval time, snapshot ID, raw
-response SHA-256, staging diagnostics and quality flags. Missing provider
-fields are never inferred.
+Программа отклоняет символические ссылки и junctions Windows в пути
+выгрузки. Она записывает и синхронизирует файл данных, затем манифест,
+после чего публикует готовую папку атомарным переименованием. Локальная
+блокировка интервала охватывает проверку, поиск конфликтов и публикацию.
+Повторная идентичная выгрузка возвращает прежний пакет. При повреждении
+или конфликте программа отказывает в перезаписи.
 
-For every source field the CSV has a `*_state` and `*_value` pair:
+## Перенос в частное хранилище
 
-- `MISSING`: the provider block/key was absent;
-- `NULL`: the key was present with JSON null;
-- `VALUE`: the textual source value, including exact zero.
-
-This avoids treating a CSV blank as equivalent to either null or zero.
-
-The manifest records the two source snapshot IDs, raw payload SHA-256 values,
-retrieval timestamps, file sizes/hashes, row count and full column order. It
-retains `coverage=UNKNOWN`, `quote_freshness=UNKNOWN` and
-`executable_price=false`.
-
-## Local build and verification
-
-Use a local output root outside the data root, its `bronze` folder and its
-`reports` folder. The command rejects Git working trees, symbolic links and
-Windows junctions for the output root.
-
-```cmd
-.venv\Scripts\python.exe -m examples.board_quote_intraday_export build --root D:\BondIntelData\pilot --journal cycle-20261225T0400Z.json --output-root D:\BondIntelExports\intraday
-.venv\Scripts\python.exe -m examples.board_quote_intraday_export verify D:\BondIntelExports\intraday\intraday-20261225T0400Z-<manifest-sha256>
-```
-
-Publication is atomic on the local filesystem: `observations.csv.gz` is written
-and fsync'ed first; `manifest.json` is written last; the completed directory is
-then renamed into place. A per-cycle-slot local lock covers validation,
-conflict detection and publication; verification uses the same slot lock. A
-repeated identical export returns the existing package. Any different package
-for the same cycle slot, or any damaged existing package, is rejected.
-
-## Private cloud transfer
-
-After local `verify`, a separate controlled transfer may copy the two files to
-the approved private Google Drive market-data folder. Copy `manifest.json`
-last. Its presence does not prove cloud synchronization: a consumer must verify
-both files, their byte counts and SHA-256 values against the manifest.
+В пакет не входят ZIP Bronze, исходный ответ, накопленная история, база
+данных, портфель, настройки доступа и журналы планировщика. При разрешённом
+переносе в закрытую папку Google Drive скопируйте данные и только затем
+`manifest.json`. Проверьте копию командой `verify` после синхронизации.
+Наличие манифеста само по себе не подтверждает полноту переноса.

@@ -15,11 +15,13 @@ from examples import board_quote_intraday_export as intraday_export
 from examples.board_quote_intraday_export import (
     _COLUMNS,
     _COLUMNS_V1,
+    _COLUMNS_V2,
     _MANIFEST,
     _OBSERVATIONS,
     _OBSERVATIONS_V1,
     FORMAT_VERSION,
     FORMAT_VERSION_V1,
+    FORMAT_VERSION_V2,
     _gzip_bytes,
     _read_regular_file_limited,
     build_intraday_bundle,
@@ -124,7 +126,7 @@ def _manifest(bundle):
     return json.loads(bundle[_MANIFEST])
 
 
-def _rebuild_v2(bundle, mutate) -> dict[str, bytes]:
+def _rebuild_manifest(bundle, mutate) -> dict[str, bytes]:
     manifest = _manifest(bundle)
     observations = intraday_export.gzip.decompress(bundle[_OBSERVATIONS])
     mutate(manifest, observations)
@@ -132,31 +134,39 @@ def _rebuild_v2(bundle, mutate) -> dict[str, bytes]:
     return {_OBSERVATIONS: bundle[_OBSERVATIONS], _MANIFEST: changed}
 
 
-def _v1_bundle() -> dict[str, bytes]:
-    v2 = _bundle()
-    rows = _rows(v2)
+def _legacy_bundle(version) -> dict[str, bytes]:
+    latest = _bundle()
+    rows = _rows(latest)
+    if version == FORMAT_VERSION_V1:
+        columns, name = _COLUMNS_V1, _OBSERVATIONS_V1
+    else:
+        columns, name = _COLUMNS_V2, _OBSERVATIONS
     stream = StringIO(newline="")
-    writer = csv.DictWriter(stream, fieldnames=_COLUMNS_V1, lineterminator="\n")
+    writer = csv.DictWriter(stream, fieldnames=columns, lineterminator="\n")
     writer.writeheader()
-    writer.writerows([{key: row[key] for key in _COLUMNS_V1} for row in rows])
-    observations = stream.getvalue().encode("utf-8")
-    manifest = _manifest(v2)
-    manifest["format_version"] = FORMAT_VERSION_V1
-    manifest["columns"] = list(_COLUMNS_V1)
-    manifest["files"] = {
-        _OBSERVATIONS_V1: {
-            "sha256": sha256(observations).hexdigest(),
-            "bytes": len(observations),
-            "rows": len(rows),
-        }
+    writer.writerows([{key: row[key] for key in columns} for row in rows])
+    plain = stream.getvalue().encode("utf-8")
+    content = plain if version == FORMAT_VERSION_V1 else _gzip_bytes(plain)
+    manifest = _manifest(latest)
+    manifest["format_version"] = version
+    manifest["columns"] = list(columns)
+    info = {
+        "sha256": sha256(content).hexdigest(),
+        "bytes": len(content),
+        "rows": len(rows),
     }
+    if version == FORMAT_VERSION_V2:
+        info.update(
+            uncompressed_sha256=sha256(plain).hexdigest(), uncompressed_bytes=len(plain)
+        )
+    manifest["files"] = {name: info}
     return {
-        _OBSERVATIONS_V1: observations,
+        name: content,
         _MANIFEST: (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode(),
     }
 
 
-def test_v2_build_preserves_extended_missing_null_and_value_states() -> None:
+def test_v3_build_preserves_extended_missing_null_and_value_states() -> None:
     bundle = _bundle()
     rows = _rows(bundle)
     assert len(rows) == 2
@@ -187,7 +197,7 @@ def test_v2_build_preserves_extended_missing_null_and_value_states() -> None:
     }
 
 
-def test_v2_gzip_is_deterministic_and_hashes_both_representations() -> None:
+def test_v3_gzip_is_deterministic_and_hashes_both_representations() -> None:
     first = _bundle()
     second = _bundle()
     assert first == second
@@ -201,11 +211,70 @@ def test_v2_gzip_is_deterministic_and_hashes_both_representations() -> None:
     assert metadata["uncompressed_bytes"] == len(plain)
 
 
-def test_reader_accepts_existing_v1_package(tmp_path) -> None:
-    package = save_intraday_bundle(tmp_path, _v1_bundle())
-    payloads = read_intraday_bundle(package)
-    assert set(payloads) == {_OBSERVATIONS_V1, _MANIFEST}
-    assert _manifest(payloads)["format_version"] == FORMAT_VERSION_V1
+@pytest.mark.parametrize(
+    ("version", "digest"),
+    [
+        (
+            FORMAT_VERSION_V1,
+            "15ac0602c41f8548575120883c922d3adcef2ea845426937de81079f5575517d",
+        ),
+        (
+            FORMAT_VERSION_V2,
+            "4a4325f3ead74893c722007ba5d6ff373c7d9f54ffb9a2020795e2b633946ff3",
+        ),
+    ],
+)
+def test_legacy_headers_and_same_slot_protection(tmp_path, version, digest) -> None:
+    # Header digests from the original v1 and v2 writers, without a line ending.
+    original = _legacy_bundle(version)
+    header = ",".join(_manifest(original)["columns"]).encode()
+    assert sha256(header).hexdigest() == digest
+    package = save_intraday_bundle(tmp_path, original)
+    summary = {}
+    assert read_intraday_bundle(package, summary=summary) == original
+    assert summary["format_version"] == version
+    for stats in summary["boards"].values():
+        assert stats["fields"]["low"]["NOT_EXPORTED"] == stats["rows"]
+        assert stats["fields"]["low"]["MISSING"] == 0
+    with pytest.raises(ValueError, match="conflicting"):
+        save_intraday_bundle(tmp_path, _bundle())
+    assert read_intraday_bundle(package) == original
+    with pytest.raises(ValueError, match="manifest contract"):
+        intraday_export._validate(
+            _rebuild_manifest(
+                _bundle(), lambda manifest, _: manifest.update(format_version=version)
+            )
+        )
+
+
+def test_v3_summary_is_aggregate_only(tmp_path, monkeypatch, capsys):
+    verified, reports = _input()
+    market = reports["TQOB"][0]["rows"][0]["marketdata"]
+    market.update(LOW=market["LAST"], HIGH=None, TRADINGSESSION=0)
+    bundle = build_intraday_bundle(verified, reports)
+    row = next(r for r in _rows(bundle) if r["boardid"] == "TQOB")
+    assert (row["low_state"], row["low_value"]) == ("VALUE", "0")
+    assert row["trading_session_value"] == "0"
+    package = save_intraday_bundle(tmp_path, bundle)
+    monkeypatch.setattr(sys, "argv", ["intraday", "verify", str(package), "--summary"])
+    assert intraday_export.main() == 0
+    text = capsys.readouterr().out
+    assert "DEMO" not in text and "package" not in text and "snapshot" not in text
+    result = json.loads(text)
+    assert result["status"] == "VERIFIED"
+    assert result["observation_count"] == 2
+    fields = result["boards"]["TQOB"]["fields"]
+    assert fields["low"]["VALUE"] == fields["high"]["NULL"] == 1
+    assert fields["previous_date"]["MISSING"] == 1
+    assert all(sum(counts.values()) == 1 for counts in fields.values())
+    assert result["boards"]["TQCB"]["fields"]["low"]["MISSING"] == 1
+
+
+def test_duplicated_stage_key_cannot_replace_another_security():
+    verified, reports = _input()
+    verified.stage["rows"][1] = verified.stage["rows"][0]
+    with pytest.raises(ValueError, match="stage row"):
+        build_intraday_bundle(verified, reports)
 
 
 @pytest.mark.parametrize(
@@ -218,6 +287,10 @@ def test_reader_accepts_existing_v1_package(tmp_path) -> None:
         (
             lambda manifest, _: manifest.update(columns=list(reversed(_COLUMNS))),
             "manifest contract",
+        ),
+        (
+            lambda manifest, _: manifest.update(cycle_slot_utc="20261225T0415Z"),
+            "chronology",
         ),
         (
             lambda manifest, _: manifest["sources"][0].update(boardid="OTHER"),
@@ -238,7 +311,7 @@ def test_reader_accepts_existing_v1_package(tmp_path) -> None:
 def test_manifest_contract_rejects_provenance_and_count_tampering(
     mutate, message
 ) -> None:
-    bundle = _rebuild_v2(_bundle(), mutate)
+    bundle = _rebuild_manifest(_bundle(), mutate)
     with pytest.raises(ValueError, match=message):
         intraday_export._validate(bundle)
 
@@ -281,8 +354,10 @@ def test_reader_rejects_tampered_compressed_payload_and_extra_member(tmp_path) -
     package = save_intraday_bundle(tmp_path, _bundle())
     observations = package / _OBSERVATIONS
     observations.write_bytes(observations.read_bytes()[:-1] + b"x")
+    counts = {}
     with pytest.raises(ValueError):
-        read_intraday_bundle(package)
+        read_intraday_bundle(package, summary=counts)
+    assert counts == {}
 
     package = save_intraday_bundle(tmp_path / "second", _bundle())
     (package / "unexpected.txt").write_text("synthetic", encoding="utf-8")
@@ -409,3 +484,30 @@ def test_output_root_must_be_separate_from_private_archive(tmp_path) -> None:
     separate = tmp_path / "export"
     separate.mkdir()
     assert intraday_export._separate_output(root, separate) == separate
+
+
+def test_output_path_must_not_resolve_away_a_link(tmp_path, link_directory):
+    root = tmp_path / "private"
+    other = tmp_path / "outside"
+    other.mkdir()
+    link = tmp_path / "alias"
+    link_directory(link, other)
+    with pytest.raises(ValueError, match="links"):
+        intraday_export._separate_output(root, link / "exports")
+    assert not (other / "exports").exists()
+
+
+def test_csv_requires_rows_for_both_boards():
+    bundle = _bundle()
+    manifest = _manifest(bundle)
+    manifest["observation_count"] = 1
+    only_one = intraday_export._csv_bytes(_rows(bundle)[:1])
+    with pytest.raises(ValueError, match="missing for a board"):
+        intraday_export._validate_csv(
+            only_one,
+            columns=_COLUMNS,
+            raw_fields=intraday_export._RAW_FIELDS,
+            manifest=manifest,
+            slot=manifest["cycle_slot_utc"],
+            sources={s["boardid"]: s for s in manifest["sources"]},
+        )
