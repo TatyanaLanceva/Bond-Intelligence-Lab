@@ -13,7 +13,12 @@ from bond_intelligence.application.bond_archive_report import (
     verify_current_record,
     verify_history_record,
 )
-from bond_intelligence.application.bond_price_monitor import MOSCOW, price_observation
+from bond_intelligence.application.bond_price_monitor import (
+    MOSCOW,
+    make_report,
+    price_observation,
+    target_price,
+)
 from bond_intelligence.infrastructure.market_data.iss_parser import parse_iss_response
 from bond_intelligence.infrastructure.market_data.iss_quote_bronze import (
     load_quote_snapshot,
@@ -168,6 +173,8 @@ def build_report(args, now: datetime):
         if wanted - {secid for _, secid in keys}:
             raise ValueError("requested SECID missing from selected inputs")
         keys = [key for key in keys if key[1] in wanted]
+    if args.target_price is not None and len(keys) != 1:
+        raise ValueError("a target price requires exactly one board and security")
     rows = []
     for key in keys:
         history, sessions = histories.get(key, (None, ()))
@@ -180,14 +187,13 @@ def build_report(args, now: datetime):
                 current=quotes.get(key),
                 history=history,
                 sessions=sessions,
+                target=args.target_price,
+                comparable_prices=args.comparable_prices,
             )
         )
-    return {
-        "report_date": day.isoformat(),
-        "generated_at": now.astimezone(timezone.utc).isoformat(),
-        "coverage": "UNKNOWN",
-        "rows": rows,
-    }
+    return make_report(
+        rows, day=day, now=now, activity_filter=args.activity, rub_only=args.rub_only
+    )
 
 
 def publish_html(target, body):
@@ -234,6 +240,29 @@ def main(argv=None):
     parser.add_argument("--date", type=date.fromisoformat, help="Default Moscow date")
     parser.add_argument("--security", action="append", help="Filter by exact SECID")
     parser.add_argument(
+        "--rub-only", action="store_true", help="RUB/SUR face and settlement only"
+    )
+    parser.add_argument(
+        "--activity",
+        choices=("exclude_zero", "positive", "all"),
+        default="exclude_zero",
+        help="Activity for the report date only",
+    )
+    parser.add_argument(
+        "--target-price", type=target_price, help="Single pair, in historical LOW units"
+    )
+    parser.add_argument(
+        "--comparable-prices",
+        action="store_true",
+        help="Confirm LAST and historical LOW have matching price units",
+    )
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument(
+        "--summary-only",
+        action="store_true",
+        help="Counts without per-security details",
+    )
+    output.add_argument(
         "--html", type=Path, help="New file outside Git instead of JSON"
     )
     args = parser.parse_args(argv)
@@ -243,6 +272,8 @@ def main(argv=None):
             publish_html(args.html, render_html(report))
             print(f"Saved HTML ({len(report['rows'])} rows)")
         else:
+            if args.summary_only:
+                del report["rows"]
             print(json.dumps(report, sort_keys=True))
     except FileExistsError:
         parser.error("output already exists, choose another name")

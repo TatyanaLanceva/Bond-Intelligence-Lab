@@ -14,7 +14,12 @@ from bond_intelligence.application.bond_archive_report import (
     verify_current_record,
     verify_history_record,
 )
-from bond_intelligence.application.bond_price_monitor import MOSCOW, price_observation
+from bond_intelligence.application.bond_price_monitor import (
+    MOSCOW,
+    make_report,
+    price_observation,
+    target_price,
+)
 from bond_intelligence.infrastructure.market_data.iss_collector import CollectionLimits
 from bond_intelligence.infrastructure.market_data.iss_http_transport import HttpPolicy
 from examples.board_quote_pilot import BOARDS, _outside_git, _private_root
@@ -34,11 +39,25 @@ def _now():
 
 
 def collect_limits(
-    root, secid, board, evidence, *, clock=_now, pause=sleep, transport_factory=None
+    root,
+    secid,
+    board,
+    evidence,
+    *,
+    clock=_now,
+    pause=sleep,
+    transport_factory=None,
+    history_days=14,
+    target=None,
+    comparable_prices=False,
 ):
     """Retain the successful history even if the following quote request fails."""
     if board not in BOARDS:
         raise ValueError("unsupported bond board")
+    if type(history_days) is not int or not 14 <= history_days <= 60:
+        raise ValueError("history days must be between 14 and 60")
+    if target is not None:
+        target = target_price(target)
     PROFILE.current_endpoint(secid, board=board)
     root = _private_root(root)
     bronze = root / "bronze"
@@ -57,7 +76,7 @@ def collect_limits(
     folder = root / "reports" / f"prices-{day}-{uuid4().hex}"
     folder.mkdir(parents=True, mode=0o700)
     history = collector.collect_bond(
-        BondCollectionRequest(secid, board, day - timedelta(days=13), day)
+        BondCollectionRequest(secid, board, day - timedelta(days=history_days - 1), day)
     ).as_json()
     _write_json_atomic(folder / "history.json", {"results": [history]})
     meta, dataset = verify_history_record(history, bronze, silver, PROFILE)
@@ -77,19 +96,17 @@ def collect_limits(
         current=snapshot,
         history=meta,
         sessions=dataset.sessions,
+        target=target,
+        comparable_prices=comparable_prices,
     )
-    report = {
-        "report_date": day.isoformat(),
-        "generated_at": now.astimezone(timezone.utc).isoformat(),
-        "coverage": "UNKNOWN",
-        "rows": [row],
-    }
+    report = make_report([row], day=day, now=now, activity_filter="all")
     _write_json_atomic(folder / "prices.json", report)
     publish_html(folder / "prices.html", render_html(report))
     return {
         "html": str(folder / "prices.html"),
         "report_date": report["report_date"],
         "history_rows": len(dataset.sessions),
+        "activity": row["activity"],
         "snapshot_status": row["snapshot_status"],
         "snapshot_low": row["snapshot_low"],
         "day_low": row["day_low"],
@@ -106,6 +123,20 @@ def main(argv=None):
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--security", required=True)
     parser.add_argument("--board", choices=BOARDS, required=True)
+    parser.add_argument(
+        "--history-days",
+        type=int,
+        default=14,
+        help="14 to 60 calendar days, including today",
+    )
+    parser.add_argument(
+        "--target-price", type=target_price, help="In historical LOW units"
+    )
+    parser.add_argument(
+        "--comparable-prices",
+        action="store_true",
+        help="Confirm LAST and historical LOW have matching price units",
+    )
     parser.add_argument("--confirm-live", action="store_true")
     args = parser.parse_args(argv)
     evidence = os.getenv("MOEX_ISS_PERMISSION_EVIDENCE", "").strip()
@@ -116,7 +147,15 @@ def main(argv=None):
     ):
         parser.error("live access requires explicit confirmation and evidence")
     try:
-        summary = collect_limits(args.root, args.security, args.board, evidence)
+        summary = collect_limits(
+            args.root,
+            args.security,
+            args.board,
+            evidence,
+            history_days=args.history_days,
+            target=args.target_price,
+            comparable_prices=args.comparable_prices,
+        )
     except (ValueError, TypeError, OSError, KeyError) as exc:
         parser.error(f"collection or verification failed ({type(exc).__name__})")
     print(json.dumps(summary, sort_keys=True))

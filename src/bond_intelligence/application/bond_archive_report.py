@@ -150,13 +150,14 @@ def verify_current_record(
         if name == "securities":
             fields += _REFERENCE_FIELDS
             if include_market_context:
-                fields += ("PREVDATE",)
+                fields += ("PREVDATE", "CURRENCYID")
         if include_market_context and name == "marketdata":
             fields += (
                 "LOW",
                 "HIGH",
                 "NUMTRADES",
                 "VOLTODAY",
+                "VALTODAY",
                 "TRADEDATE",
                 "TRADINGSESSION",
                 "TIME",
