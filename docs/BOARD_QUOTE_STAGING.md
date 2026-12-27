@@ -4,6 +4,12 @@
 Используется существующий загрузчик Bronze из board_quote_audit.
 Сетевых запросов, конвертации валют, расчета стоимости и отбора к покупке нет.
 
+Отчёты досок v2 формируют `iss-board-staging-v2` с полями `low_raw`,
+`high_raw`, `trading_session_raw` и `prev_date_raw`. Из двух отчётов v1
+по-прежнему формируется исходная версия v1. Форматы в одном наборе должны
+совпадать. Правила отбора [минимума за дату](BOND_PRICE_MONITOR.md)
+применяются при построении отчёта по проверенным архивам.
+
 ```cmd
 .venv\Scripts\python.exe -m examples.board_quote_stage --root ..\private-board-pilot --tqob TQOB-report.json --tqcb TQCB-report.json
 ```

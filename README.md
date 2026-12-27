@@ -118,6 +118,12 @@ quotes and replays Bronze history against Silver. Use `--format brief` for
 a local summary or repeat `--pair` for multiple instruments. The report
 distinguishes recorded transport settings from unknown legacy origins.
 
+The [bond price monitor](docs/BOND_PRICE_MONITOR.md) reads verified local
+archives, displays dated LOW/HIGH and checks PREVDATE against history.
+An explicitly confirmed single-bond refresh can collect 14 calendar days
+and a quote. Board collection also retains the provider's session limits.
+The report does not determine an executable order price.
+
 **Sprint 03.1C Initial Slice:** A deterministic Gold activity projection is
 implemented for normalized Silver datasets. It reports observation and trading
 status counts without filling missing values, mixing units or assigning an

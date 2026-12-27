@@ -12,7 +12,7 @@ from pathlib import Path
 from bond_intelligence.infrastructure.market_data.iss_quote_bronze import (
     load_quote_snapshot,
 )
-from examples.board_quote_pilot import BOARDS, inspect_board
+from examples.board_quote_pilot import BOARD_SCHEMA_V1, BOARDS, inspect_board
 from examples.bond_data_collector import _json_object, _read_report_bytes
 
 RUB_CODES = {"SUR", "RUB"}
@@ -142,6 +142,21 @@ def load_verified_report(root, filename, board):
     return report
 
 
+def _same_json(left, right):
+    """Compare JSON fields without accepting booleans as integer values."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(
+            _same_json(left[key], right[key]) for key in left
+        )
+    if isinstance(left, list):
+        return len(left) == len(right) and all(
+            _same_json(a, b) for a, b in zip(left, right, strict=True)
+        )
+    return left == right
+
+
 def verify_board_report(root, raw, board):
     """Return the rebuilt report and the exact Bronze snapshot used for it."""
     saved = _json_object(raw)
@@ -151,10 +166,19 @@ def verify_board_report(root, raw, board):
         or snapshot.metadata.dataset_id != f"board-current:{board}"
     ):
         raise ValueError("unexpected archive dataset")
+    # Only the verified Bronze manifest selects the projection. V1 reports
+    # predate the schema marker and must never carry a v2 marker.
+    schema = snapshot.metadata.schema_version
     rebuilt = inspect_board(
-        snapshot.payload, board=board, retrieved_at=snapshot.metadata.retrieved_at
+        snapshot.payload,
+        board=board,
+        retrieved_at=snapshot.metadata.retrieved_at,
+        schema_version=schema,
     )
-    if any(saved.get(key) != value for key, value in rebuilt.items()):
+    if (schema == BOARD_SCHEMA_V1 and "schema_version" in saved) or any(
+        key not in saved or not _same_json(saved[key], value)
+        for key, value in rebuilt.items()
+    ):
         raise ValueError("report differs from verified archive")
     return {**rebuilt, "snapshot_id": saved["snapshot_id"]}, snapshot
 

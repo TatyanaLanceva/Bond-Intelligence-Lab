@@ -5,10 +5,15 @@ from datetime import datetime, timezone
 
 import pytest
 
+from bond_intelligence.domain import SourceMetadata
 from bond_intelligence.infrastructure.market_data.iss_quote_bronze import (
     load_quote_snapshot,
+    save_quote_snapshot,
 )
 from examples import board_quote_pilot as pilot
+from examples.board_quote_audit import verify_board_report
+from examples.board_quote_stage import build_stage
+from examples.fast_quote_pilot import inspect_quote
 
 NOW = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
 
@@ -142,7 +147,98 @@ def test_one_request_and_verified_bronze(tmp_path):
     assert json.loads(path.read_text()) == report
     snapshot = load_quote_snapshot(tmp_path / "bronze", report["snapshot_id"])
     assert snapshot.payload == payload
+    assert snapshot.metadata.schema_version == "iss-board-pilot-v2"
+    assert report["schema_version"] == snapshot.metadata.schema_version
     assert report["status"] == "OBSERVED"
+
+
+def _session_payload():
+    doc = document()
+    market = doc["marketdata"]
+    market["columns"].extend(("LOW", "HIGH", "TRADINGSESSION"))
+    for row in market["data"]:
+        # Reuse the existing test cell to exercise Decimal and null handling.
+        row.extend((row[2], row[2], 1))
+    doc["securities"]["columns"].append("PREVDATE")
+    for row in doc["securities"]["data"]:
+        row.append(NOW.date().isoformat())
+    return json.dumps(doc).encode()
+
+
+def _saved_report(root, payload, version):
+    report = pilot.inspect_board(
+        payload, board="TQOB", retrieved_at=NOW, schema_version=version
+    )
+    report["snapshot_id"] = save_quote_snapshot(
+        root / "bronze",
+        payload,
+        SourceMetadata("moex_iss", "board-current:TQOB", NOW, schema_version=version),
+    )
+    return report
+
+
+def _replay(root, report):
+    verified, _ = verify_board_report(root, json.dumps(report).encode(), "TQOB")
+    return verified
+
+
+def test_v2_board_and_single_quote_preserve_session_fields(tmp_path):
+    payload = _session_payload()
+    saved = _saved_report(tmp_path, payload, pilot.BOARD_SCHEMA_V2)
+    verified = _replay(tmp_path, saved)
+    single = inspect_quote(payload, secid="SYNTH", board="TQOB", retrieved_at=NOW)
+    rows = {r["secid"]: r["marketdata"] for r in verified["rows"]}
+    assert single["marketdata"] == rows["SYNTH"]
+    assert rows["SYNTH"]["LOW"] == rows["SYNTH"]["HIGH"] == rows["SYNTH"]["LAST"]
+    assert rows["SECOND"]["LOW"] is None
+    assert rows["SECOND"]["HIGH"] is None
+    stage = build_stage([verified])
+    assert stage["schema_version"] == "iss-board-staging-v2"
+    row = next(r for r in stage["rows"] if r["secid"] == "SYNTH")
+    assert row["low_raw"] == row["high_raw"] == row["last_raw"]
+    assert row["trading_session_raw"] == 1
+    assert row["prev_date_raw"] == NOW.date().isoformat()
+
+
+def test_legacy_replay_uses_original_projection_even_if_bronze_has_low(tmp_path):
+    payload = _session_payload()
+    legacy = _saved_report(tmp_path, payload, pilot.BOARD_SCHEMA_V1)
+    assert "schema_version" not in legacy
+    verified = _replay(tmp_path, legacy)
+    for row in verified["rows"]:
+        assert not {"LOW", "HIGH", "TRADINGSESSION"}.intersection(row["marketdata"])
+    stage = build_stage([verified])
+    assert stage["schema_version"] == "iss-board-staging-v1"
+    for row in stage["rows"]:
+        fields = {"low_raw", "high_raw", "trading_session_raw", "prev_date_raw"}
+        assert not fields.intersection(row)
+    current = _saved_report(tmp_path, payload, pilot.BOARD_SCHEMA_V2)
+    with pytest.raises(ValueError, match="mixed"):
+        build_stage([verified, current])
+    for forged in (
+        {**legacy, "snapshot_id": current["snapshot_id"]},
+        {**current, "snapshot_id": legacy["snapshot_id"]},
+    ):
+        with pytest.raises(ValueError, match="differs"):
+            _replay(tmp_path, forged)
+
+
+def test_v2_replay_rejects_missing_null_injected_null_and_changed_types(tmp_path):
+    saved = _saved_report(tmp_path, _session_payload(), pilot.BOARD_SCHEMA_V2)
+    rows = {r["secid"]: r["marketdata"] for r in saved["rows"]}
+    del rows["SECOND"]["LOW"]
+    with pytest.raises(ValueError, match="differs"):
+        _replay(tmp_path, saved)
+    rows["SECOND"]["LOW"] = None
+    rows["SYNTH"]["TRADINGSESSION"] = True  # True == 1 in Python
+    with pytest.raises(ValueError, match="differs"):
+        _replay(tmp_path, saved)
+    saved = _saved_report(
+        tmp_path, json.dumps(document()).encode(), pilot.BOARD_SCHEMA_V2
+    )
+    saved["rows"][0]["marketdata"]["HIGH"] = None
+    with pytest.raises(ValueError, match="differs"):
+        _replay(tmp_path, saved)
 
 
 def test_private_root_rejects_repo_and_worktree(tmp_path):

@@ -17,7 +17,7 @@ from examples.board_quote_audit import (
     _wall_clock_gap,
     load_verified_report,
 )
-from examples.board_quote_pilot import BOARDS, _private_root
+from examples.board_quote_pilot import BOARD_SCHEMA_V2, BOARDS, _private_root
 from examples.bond_data_collector import _write_json_atomic
 
 SECURITY_NUMBERS = {
@@ -83,7 +83,7 @@ def stage_row(report, row):
         reasons.append("MISSING_OR_NONPOSITIVE_LAST_YIELD")
     if report["status"] != "OBSERVED":
         reasons.append("PARTIAL_SOURCE_OBSERVATION")
-    return {
+    result = {
         "source": "moex_iss",
         "source_snapshot_id": report["snapshot_id"],
         "source_retrieved_at": report["retrieved_at"],
@@ -127,10 +127,22 @@ def stage_row(report, row):
         "executable_price": False,
         "purchase_admitted": False,
     }
+    if report.get("schema_version") == BOARD_SCHEMA_V2:
+        result.update(
+            low_raw=_decimal_text(market.get("LOW")),
+            high_raw=_decimal_text(market.get("HIGH")),
+            trading_session_raw=market.get("TRADINGSESSION"),
+            prev_date_raw=sec.get("PREVDATE"),
+        )
+    return result
 
 
 def build_stage(reports):
     """Keep distinct board keys, flag duplicate ISINs without selecting a board."""
+    reports = tuple(reports)
+    versions = {report.get("schema_version") for report in reports}
+    if len(versions) > 1 or not versions <= {None, BOARD_SCHEMA_V2}:
+        raise ValueError("mixed or unsupported board report versions")
     rows = []
     keys = set()
     for report in reports:
@@ -149,7 +161,11 @@ def build_stage(reports):
         if isinstance(row["isin"], str) and isins[row["isin"]] > 1:
             row["diagnostics"].append("DUPLICATE_ISIN")
     return {
-        "schema_version": "iss-board-staging-v1",
+        "schema_version": (
+            "iss-board-staging-v2"
+            if BOARD_SCHEMA_V2 in versions
+            else "iss-board-staging-v1"
+        ),
         "scope": "verified_observed_rows_only",
         "coverage": "UNKNOWN",
         "semantics_confirmed": False,
