@@ -35,7 +35,11 @@ class MoexIssSourceError(ValueError):
 
 
 def _segment(value: str, name: str) -> str:
-    if not isinstance(value, str) or _SEGMENT_RE.fullmatch(value) is None:
+    if (
+        not isinstance(value, str)
+        or value in {".", ".."}
+        or _SEGMENT_RE.fullmatch(value) is None
+    ):
         raise ValueError(f"{name} must be a nonblank ASCII path segment")
     return value
 
@@ -72,6 +76,7 @@ class MoexIssSourceProfile:
         if (
             parsed.scheme != "https"
             or parsed.hostname != _MOEX_ISS_HOST
+            or parsed.port not in (None, 443)
             or parsed.username is not None
             or parsed.password is not None
             or parsed.query
@@ -220,7 +225,10 @@ def _validate_endpoint(endpoint: str) -> None:
     if (
         parsed.scheme != "https"
         or parsed.hostname != _MOEX_ISS_HOST
+        or parsed.port not in (None, 443)
         or not parsed.path.startswith(_MOEX_ISS_PATH_PREFIX)
+        or "%" in parsed.path
+        or any(part in {"", ".", ".."} for part in parsed.path.split("/")[1:])
         or parsed.username is not None
         or parsed.password is not None
         or parsed.fragment

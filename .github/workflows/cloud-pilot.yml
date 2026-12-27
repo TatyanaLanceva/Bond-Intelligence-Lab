@@ -37,4 +37,6 @@ jobs:
           ruff check .
           ruff format --check .
       - name: Run offline tests
-        run: python -m pytest -o addopts="" --tb=short -q
+        run: |
+          python -m pytest -o addopts="" --tb=short -q
+          python -m pip check

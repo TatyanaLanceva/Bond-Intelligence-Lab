@@ -46,6 +46,10 @@ def test_profile_builds_bounded_reference_endpoint():
     [
         {"base_url": "http://iss.moex.com/iss"},
         {"base_url": "https://example.invalid/iss"},
+        {"base_url": "https://iss.moex.com:8443/iss"},
+        {"engine": ".."},
+        {"market": "."},
+        {"board": ".."},
         {"base_url": "https://iss.moex.com/iss?start=0"},
         {"engine": "stock/other"},
         {"market": "shares?x"},
@@ -62,6 +66,8 @@ def test_profile_rejects_unsafe_or_noncanonical_values(kwargs):
     "method,args",
     [
         ("current_endpoint", ("SBER/OTHER",)),
+        ("current_endpoint", ("..",)),
+        ("current_endpoint", (".",)),
         ("history_endpoint", ("SBER",)),
     ],
 )
@@ -88,9 +94,20 @@ def test_profile_rejects_unbounded_reference_limit(limit):
         "http://iss.moex.com/iss/engines/stock/markets/shares/securities.json",
         "https://example.invalid/iss/engines/stock/markets/shares/securities.json",
         "https://iss.moex.com/data/engines/stock/markets/shares/securities.json",
+        "https://iss.moex.com:8443/iss/securities.json",
+        "https://iss.moex.com/iss/../data/securities.json",
+        "https://iss.moex.com/iss/./securities.json",
+        "https://iss.moex.com/iss/%2e%2e/data/securities.json",
+        "https://iss.moex.com/iss//securities.json",
         "https://user:password@iss.moex.com/iss/engines/stock/markets/shares/securities.json",
     ],
 )
 def test_transport_restricts_provider_endpoint(endpoint):
     with pytest.raises((MoexIssSourceError, ValueError)):
         MoexIssTransport(endpoint)
+
+
+def test_transport_accepts_standard_https_port_and_dotted_security():
+    profile = MoexIssSourceProfile(base_url="https://iss.moex.com:443/iss")
+    endpoint = profile.current_endpoint("SYNTH.1")
+    assert MoexIssTransport(endpoint).endpoint == endpoint
