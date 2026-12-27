@@ -259,6 +259,45 @@ class CollectionState:
             slot = self._owned(db, state, site, token)
             self._close(db, at, site, slot, "RECOVERED", evidence)
 
+    def status(self):
+        """Operator inspection without exposing the current reservation token."""
+        with closing(_connect(self.path)) as db, db:
+            db.execute("BEGIN")
+            _validate(db)
+            state = db.execute(
+                "SELECT site,changed_at,not_before FROM state WHERE id=1"
+            ).fetchone()
+            if state is None:
+                raise StateError("missing state")
+            active = self._active(db)
+            requests = {}
+            if active is not None:
+                requests = dict(
+                    db.execute(
+                        "SELECT board,result FROM requests WHERE slot=?", (active[0],)
+                    )
+                )
+            return {
+                "site": state[0],
+                "changed_at": state[1],
+                "not_before": state[2],
+                "active_slot": active[0] if active else None,
+                "requests": requests,
+            }
+
+    def recover_slot(self, *, site, slot, now, evidence):
+        """Operator recovery by exact slot, even if the start reply was lost."""
+        evidence = _evidence(evidence)
+        with self._transaction(now) as (db, at, state):
+            active = self._active(db)
+            if (
+                _site(site) != state[0]
+                or active is None
+                or (active[0], active[2]) != (slot, site)
+            ):
+                raise StateError("no matching active slot")
+            self._close(db, at, site, slot, "RECOVERED", evidence)
+
     def handoff(self, *, old_site, new_site, now, evidence):
         """Operator only: old worker stopped; enforce fresh cooldown."""
         evidence = _evidence(evidence)
