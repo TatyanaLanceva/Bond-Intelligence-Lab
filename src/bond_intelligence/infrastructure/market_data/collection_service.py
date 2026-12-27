@@ -6,7 +6,10 @@ import re
 from datetime import datetime, timezone
 from hashlib import sha256
 
-from bond_intelligence.infrastructure.market_data.collection_state import StateError
+from bond_intelligence.infrastructure.market_data.collection_state import (
+    StateError,
+    _slot,
+)
 
 _ROLES = ("windows", "cloud", "operator")
 _WORKER = {
@@ -111,7 +114,8 @@ class CollectionService:
             if action in ("start", "reserve") and self._guard(now) is not True:
                 return 409, {"error": "OUTSIDE_ALLOWED_WINDOW"}
             if action == "start":
-                return 200, {"token": self._state.start(site=role, now=now)}
+                token = self._state.start(site=role, now=now)
+                return 200, {"token": token, "slot": _slot(now)}
             if action == "reserve":
                 self._state.reserve_request(site=role, now=now, **request)
                 return 200, {"reserved": True}
