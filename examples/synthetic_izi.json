@@ -1,0 +1,38 @@
+{
+  "synthetic": true,
+  "date": "2030-01-03",
+  "count": 1,
+  "items": [
+    {
+      "uid": "DEMO-BOND:moex",
+      "type": "bond",
+      "name": "Synthetic bond",
+      "currency": "RUB",
+      "price": 98.42,
+      "price_unit": "percent",
+      "price_at_date": 98.31,
+      "price_money": 492.10,
+      "facevalue": 500,
+      "maturity": "2031-02-10",
+      "prices": {
+        "2028-12-27": 96.2,
+        "2028-12-28": 96.6,
+        "2028-12-29": 96.4,
+        "2029-01-03": 96.8,
+        "2029-01-05": 97.3,
+        "2030-01-02": 98.4,
+        "2030-01-03": 98.31
+      },
+      "payments": {
+        "coupons": {
+          "past": [],
+          "future": [
+            {"date": "2030-02-10", "coupon": 15, "facevalue": 500},
+            {"date": "2030-08-10", "coupon": 15, "facevalue": 500},
+            {"date": "2031-02-10", "coupon": 15, "facevalue": 500, "amortization": 500}
+          ]
+        }
+      }
+    }
+  ]
+}

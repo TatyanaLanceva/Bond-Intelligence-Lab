@@ -16,7 +16,7 @@ from bond_intelligence.domain.source_metadata import SourceMetadata
 
 
 class IziPaperError(ValueError):
-    """Invalid or unsupported synthetic IZI paper response."""
+    """Invalid or unsupported IZI paper response."""
 
 
 class IziPaperJsonError(IziPaperError):
@@ -292,11 +292,21 @@ def _date_value(
 def map_izi_paper_response(
     payload: str | bytes, *, context: IziPaperMappingContext
 ) -> IziPaperSnapshot:
-    """Decode and map a synthetic paper-card response without network I/O."""
+    """Decode and map a single paper-card response without network I/O."""
 
     if not isinstance(context, IziPaperMappingContext):
         raise TypeError("context must be IziPaperMappingContext")
-    document = _decode(payload)
+    return map_izi_paper_fields(_decode(payload), context=context)
+
+
+def map_izi_paper_fields(
+    document: Mapping[str, Any], *, context: IziPaperMappingContext
+) -> IziPaperSnapshot:
+    """Map one card after strict JSON decoding, including cards in a bundle."""
+    if not isinstance(context, IziPaperMappingContext):
+        raise TypeError("context must be IziPaperMappingContext")
+    if not isinstance(document, Mapping):
+        raise TypeError("Expected a paper object")
     field_map = context.field_map
     name = _text(document, field_map.name_paths, "name")
     price = _decimal(document, field_map.price_paths, "price")

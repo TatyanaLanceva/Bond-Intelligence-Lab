@@ -112,6 +112,13 @@ class MoexIssSourceProfile:
             path += f"/{_security(security)}"
         return f"{path}.json?{self._query()}"
 
+    def schedule_endpoint(self, security: str, block: str) -> str:
+        """Request one independently paged bondization block."""
+        if block not in ("coupons", "amortizations", "offers"):
+            raise ValueError("unsupported bondization block")
+        path = f"{self._root}/securities/{_security(security)}/bondization.json"
+        return f"{path}?{self._query()}&iss.only={block},{block}.cursor"
+
     def reference_endpoint(self, *, board: str | None = None, limit: int = 100) -> str:
         """Build a bounded securities-only endpoint for SECID discovery.
 

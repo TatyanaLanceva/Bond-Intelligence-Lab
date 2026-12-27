@@ -1,0 +1,11 @@
+{
+  "securities": {
+    "columns": ["SECID", "BOARDID", "ISIN", "SHORTNAME"],
+    "data": [
+      ["DEMO-A", "TQOB", "ZZSYNTH00015", "Учебная облигация A"],
+      ["DEMO-A", "TQCB", "ZZSYNTH00015", "Учебная облигация A"],
+      ["DEMO-B", "TQOB", "ZZSYNTH00023", "Учебная облигация B"],
+      ["DEMO-C", "TQOB", null, "Учебная облигация C"]
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "synthetic": true,
+  "summary": {"date": "2030-01-03", "currency": "RUB"},
+  "positions": {
+    "count": 2,
+    "by_type": {"bond": 599.4, "etf": 10},
+    "items": [
+      {"type": "bond", "uid": "DEMO-A:moex", "cnt": 3, "price_pc": 198.6, "summa": 599.4, "raw_price": 99.3, "facevalue": 200, "nkd_pc": 1.2},
+      {"type": "etf", "uid": "DEMO-B:moex", "cnt": 1, "summa": 10}
+    ]
+  },
+  "reference": {"papers": {"DEMO-A:moex": {"type": "bond", "currency": "RUB"}}},
+  "events_future": {
+    "count": 4,
+    "shown": 1,
+    "totals": {"coupons": 57.75, "amortizations": 600},
+    "items": [
+      {"uid": "DEMO-A:moex", "date": "2031-02-28", "type": "coupon", "cnt": 3, "v_pc": 10.25, "s_pc": 30.75, "future": true}
+    ]
+  }
+}

@@ -90,6 +90,18 @@ Personal investment policies, portfolio holdings, transaction records, credentia
 
 ## Project Status
 
+В [руководстве по планированию](docs/BOND_PLANNING.md) собраны команды
+для семи направлений дорожной карты. Доступны локальная проверка выгрузки
+IZI, календарь выплат, оценка фиксированных потоков, агрегация по валютам,
+процентный риск, автономный HTML и сравнение двух прогнозов цены.
+В руководстве указаны границы каждого этапа. Чекбоксы выше относятся к полным
+модулям, включая задачи за пределами этого первого сценария.
+
+[Календарь портфеля IZI](docs/IZI_PORTFOLIO.md) использует фактическое
+количество бумаг и НКД. Он сверяет части выгрузки событий с итогами
+портфеля и графиками выпусков, показывает расхождения и распределение
+поступлений. Для просмотра выпусков вне портфеля достаточно карточек.
+
 Sprint 01.3 Complete: Quality gate passed. 9 automated tests implemented. Ruff and Pytest configured. Editable install verified.
 
 **Sprint 02.1 Complete:** Financial Mathematics module finalized. 210 automated tests passed. Ruff and Pytest configured. Editable install verified.
@@ -136,10 +148,10 @@ duplicate-page suppression, explicit `0000-00-00` offer-date handling and
 optional amortization-total checks. No provider calls or real market fixtures
 are included.
 
-**Candidate IZI paper source:** An offline URL profile and synthetic JSON
-mapper are implemented for the documented `paper` card shape. No live IZI or
-MOEX request is enabled; source rights and field semantics remain unconfirmed.
-See [the IZI source note](docs/IZI_PAPER_SOURCE.md).
+**IZI Invest.** В дополнение к профилю одиночной карточки поддерживается
+локальная выгрузка `get_paper` с несколькими облигациями, наблюдениями цен и
+будущими выплатами. Команда не подключается к счёту и не отправляет запросов.
+Подробнее в [описании источника](docs/IZI_PAPER_SOURCE.md).
 
 Implemented financial functions:
 - CashFlow: Cash flow modeling with dated transactions
@@ -161,3 +173,20 @@ Known limitations:
 ## Disclaimer
 
 This project is intended for educational and analytical purposes. It does not constitute investment advice or guarantee investment performance.
+
+## Additional local research tools
+
+[Локальный справочник](docs/BOND_MARKET_CATALOG.md) объединяет переданные
+страницы MOEX и карточки IZI по выпускам. Он показывает наличие карточек,
+сверяет ISIN и сохраняет версии отчёта в SQLite.
+
+[Рыночная выгрузка](docs/MARKET_EXPORT.md) проверяет покрытие списка
+наблюдения по пяти сессиям и готовит локальный пакет CSV с манифестом.
+Пакет подходит для ручной передачи на закрытый Google Диск.
+Команда очистки показывает предварительный список по сроку хранения.
+
+The [bond price monitor](docs/BOND_PRICE_MONITOR.md) reads verified local
+archives, displays dated LOW/HIGH and checks PREVDATE against history.
+An explicitly confirmed single-bond refresh can collect 14 calendar days
+and a quote. Board collection also retains the provider's session limits.
+The report does not determine an executable order price.

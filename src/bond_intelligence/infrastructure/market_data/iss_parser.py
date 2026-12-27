@@ -206,6 +206,29 @@ def parse_iss_response(
     return IssPage(table, _cursor(document, table, require_cursor))
 
 
+def parse_compact_bundle(
+    payload: bytes, *, schema: dict[str, tuple[str, ...]]
+) -> dict[str, IssTable]:
+    """Decode a local bundle with a closed schema and no partial cursors.
+
+    Absent cursors do not establish completeness. The caller must separately
+    verify that the export contains all required records.
+    """
+    doc = _decode(payload)
+    if not schema or doc.keys() - schema.keys() - {f"{k}.cursor" for k in schema}:
+        raise InvalidTableError("Unexpected blocks or empty schema")
+    tables = {}
+    for name, columns in schema.items():
+        table = _table(doc, name, columns)
+        if set(table.columns) != set(columns) or doc[name].keys() - {"columns", "data"}:
+            raise InvalidTableError(f"Unexpected fields in {name}")
+        cursor = _cursor(doc, table, False)
+        if cursor and (cursor.index != 0 or cursor.total != len(table.rows)):
+            raise PaginationError(f"Partial export for {name}")
+        tables[name] = table
+    return tables
+
+
 def _extended_blocks(document: list[Any]) -> dict[str, Any]:
     if not document:
         raise InvalidJsonError("ISS extended response must not be empty")

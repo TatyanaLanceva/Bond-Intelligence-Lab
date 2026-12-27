@@ -1,0 +1,24 @@
+{
+  "date": "2030-01-03",
+  "count": 2,
+  "items": [
+    {
+      "uid": "DEMO-A:moex",
+      "type": "bond",
+      "isin": "ZZSYNTH00015",
+      "currency": "RUR",
+      "name": "Учебная облигация A",
+      "price": 98.42,
+      "price_at_date": 98.31,
+      "price_unit": "percent",
+      "facevalue": 500,
+      "yield_to_maturity": 12.75,
+      "maturity": "2031-02-10"
+    },
+    {
+      "uid": "DEMO-C:moex",
+      "type": "bond",
+      "name": "Учебная облигация C"
+    }
+  ]
+}
