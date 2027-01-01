@@ -1,15 +1,12 @@
 """Transport-neutral coordinator API; no listener or external requests."""
 
 import hmac
-import json
 import re
 from datetime import datetime, timezone
 from hashlib import sha256
 
-from bond_intelligence.infrastructure.market_data.collection_state import (
-    StateError,
-    _slot,
-)
+from .collection_protocol import decode_object
+from .collection_state import StateError, _slot
 
 _ROLES = ("windows", "cloud", "operator")
 _WORKER = {
@@ -23,33 +20,11 @@ _OPERATOR = {
     "recover": {"site", "slot", "evidence"},
     "handoff": {"old_site", "new_site", "evidence"},
 }
-_MAX_BODY = 4096
-
-
-def _unique(pairs):
-    value = {}
-    for key, item in pairs:
-        if key in value:
-            raise ValueError("duplicate key")
-        value[key] = item
-    return value
-
-
-def _invalid_constant(value):
-    raise ValueError("invalid JSON constant")
 
 
 def _request(body):
-    if type(body) is not bytes or not 1 <= len(body) <= _MAX_BODY:
-        raise ValueError("invalid body")
-    request = json.loads(
-        body.decode("utf-8"),
-        object_pairs_hook=_unique,
-        parse_constant=_invalid_constant,
-    )
-    if not isinstance(request, dict) or not all(
-        type(item) is str and 0 < len(item) <= 128 for item in request.values()
-    ):
+    request = decode_object(body)
+    if not all(type(item) is str and 0 < len(item) <= 128 for item in request.values()):
         raise ValueError("invalid fields")
     return request
 
@@ -57,8 +32,8 @@ def _request(body):
 class CollectionService:
     """Authenticate and authorize one call; time and calendar are server-owned.
 
-    This is not an HTTP server. The future authenticated HTTPS gateway must
-    bound request size before reading and must not log credentials or tokens.
+    A gateway must also bound requests before reading the body and must not
+    log credentials or tokens.
     """
 
     def __init__(self, state, *, credential_digests, window_guard, clock=None):
@@ -89,6 +64,10 @@ class CollectionService:
             role for role in _ROLES if hmac.compare_digest(self._digests[role], digest)
         ]
         return matches[0] if len(matches) == 1 else None
+
+    def accepts_credentials(self, authorization):
+        """Check before a gateway reads a body. Dispatch still authenticates."""
+        return self._role(authorization) is not None
 
     def dispatch(self, authorization, body):
         """Return (status, JSON-ready object); do not automatically retry."""

@@ -2,7 +2,7 @@
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 class CoordinatorError(ValueError):
@@ -11,7 +11,7 @@ class CoordinatorError(ValueError):
 
 @dataclass(frozen=True)
 class CyclePermit:
-    token: str
+    token: str = field(repr=False)
     slot: str
 
 

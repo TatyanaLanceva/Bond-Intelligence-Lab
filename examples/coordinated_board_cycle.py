@@ -41,7 +41,10 @@ def coordinated_cycle(root, evidence, *, client, collect, check_window, clock, p
             raise CoordinatorError("worker blocked after uncertain outcome")
         try:
             client.reserve(permit, board)
-            if check_window(clock()) is not True:
+            before_fetch = clock()
+            if _slot(before_fetch) != permit.slot:
+                raise CoordinatorError("cycle slot changed after reserve")
+            if check_window(before_fetch) is not True:
                 raise CoordinatorError("local collection window closed after reserve")
             path, observed = collect(
                 root, board, evidence, compress_report=compress_report
