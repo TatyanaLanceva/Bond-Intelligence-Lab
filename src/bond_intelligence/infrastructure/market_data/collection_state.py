@@ -202,6 +202,10 @@ class CollectionState:
             )
             if board in rows or any(value is None for value in rows.values()):
                 raise StateError("request already attempted or unresolved")
+            # A stalled worker cannot spend yesterday's permit in a new window.
+            # Do not expire the active record: reconciliation remains mandatory.
+            if _slot(now) != slot:
+                raise StateError("reservation outside the original cycle slot")
             if len(rows) >= len(BOARDS) or board != BOARDS[len(rows)]:
                 raise StateError("unexpected board order")
             db.execute(
