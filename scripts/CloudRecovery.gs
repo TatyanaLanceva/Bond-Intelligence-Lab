@@ -1,17 +1,20 @@
-// Bond Intelligence Lab | Google Apps Script V8 | Cloud recovery for v3
-// Add this as a separate script in the SAME project. Keep the existing private v3.
-// 1. testCloudRecovery() performs no market requests and changes no state.
-// 2. installCloudRecoveryOnce() explicitly arms one future attempt.
-// 3. showCloudRecovery() reads and verifies the result. Never invoke the handler manually.
-// Uses the calendar, allowlisted URLs, handoff and private folder bindings of v3.
-// No portfolio, sample quotes, private identifiers or credentials belong in this module.
+// Bond Intelligence Lab | Google Apps Script V8 | Standalone recovery after a v3 failure
+// Replace the entire editor file in the ORIGINAL project, including any myFunction wrapper.
+// No Code.gs, pasted identifiers, deployment, or laptop process is required.
+// 1. testCloudRecovery() only reads state and previews the next eligible time.
+// 2. Manually running installCloudRecoveryOnce() confirms permission for these two cloud
+//    requests and that all other collectors are off. It arms ONE future attempt.
+// 3. showCloudRecovery() checks the result. Never run the timer handler manually.
 
 function testCloudRecovery() {
   return v4Guard_("CHECK", () => v4Prepare_(false));
 }
 
-function installCloudRecoveryOnce() {
-  return v4Guard_("INSTALL", () => v4Prepare_(true));
+function installCloudRecoveryOnce(event) {
+  return v4Guard_("INSTALL", () => {
+    v4Assert_(event === undefined, "MANUAL_INSTALL_ONLY");
+    return v4Prepare_(true);
+  });
 }
 
 function showCloudRecovery() {
@@ -32,6 +35,11 @@ const V4 = Object.freeze({
   attemptKey: "BIL_RECOVERY_STARTED_V4",
   cancelled: "BIL_RECOVERY_CANCELLED_V4",
   handler: "runCloudRecovery",
+  boards: Object.freeze(["TQOB", "TQCB"]),
+  maxBytes: 4 * 1024 * 1024,
+  oldSchedule: "apps-script-market-schedule-v3.json",
+  oldAttempt: "BIL_MARKET_ONE_SHOT_ATTEMPT_V1",
+  oldTrigger: "BIL_MARKET_ONE_SHOT_TRIGGER_V3",
   minGap: 900000,
   margin: 120000
 });
@@ -62,27 +70,83 @@ function v4Report_(status, info) {
   return report;
 }
 
+// Explicit pilot windows from v3. No inference from weekdays or the script time zone.
+const V4_MONTHS = Object.freeze({
+  "2026-12": "25 28 29 30",
+  "2027-01": "04 05 06 08 11 12 13 14 15 18 19 20 21 22 25 26 27 28 29",
+  "2027-02": "01 02 03 04 05 08 09 10 11 12 15 16 17 18 19 22 24 25 26",
+  "2027-03": "01 02 03 04 05 09 10 11 12 15 16 17 18 19 22 23 24 25 26 29 30 31",
+  "2027-04": "01 02 05 06 07 08 09 12 13 14 15 16 19 20 21 22 23 26 27 28 29 30",
+  "2027-05": "03 04 05 06 07 10 11 12 13 14 17 18 19 20 21 24 25 26 27 28 31",
+  "2027-06": "01 02 03 04 07 08 09 10 11 14 15 16 17 18 21 22 23 24 25 28 29 30",
+  "2027-07": "01 02 05 06 07 08 09 12 13 14 15 16 19 20 21 22 23 26 27 28 29 30",
+  "2027-08": "02 03 04 05 06 09 10 11 12 13 16 17 18 19 20 23 24 25 26 27 30 31",
+  "2027-09": "01 02 03 06 07 08 09 10 13 14 15 16 17 20 21 22 23 24 27 28 29 30",
+  "2027-10": "01 04 05 06 07 08 11 12 13 14 15 18 19 20 21 22 25 26 27 28 29",
+  "2027-11": "01 02 03 05 08 09 10 11 12 15 16 17 18 19 22 23 24 25 26 29 30",
+  "2027-12": "01 02 03 06 07 08 09 10 13 14 15 16 17 20 21 22 23 24 27 28 29 30"
+});
+
+function v4Dates_() {
+  const dates = Object.entries(V4_MONTHS).flatMap(
+    ([month, days]) => days.split(" ").map(day => month + "-" + day)
+  );
+  if (dates.length !== 259 || new Set(dates).size !== 259 ||
+      dates.some((d, i) => (i > 0 && dates[i - 1] >= d) ||
+        new Date(d + "T00:00:00Z").toISOString().slice(0, 10) !== d)) {
+    v4Assert_(false, "INVALID_PILOT_DATES");
+  }
+  return dates;
+}
+
+function v4WindowForDay_(day) {
+  return {day: day, target_at: new Date(day + "T10:20:00+03:00").toISOString(),
+    deadline_at: new Date(day + "T18:00:00+03:00").toISOString()};
+}
+
+function v4CheckDates_(day, record) {
+  v4Assert_(v4Dates_().includes(day), "UNREVIEWED_DATE");
+  const expected = v4WindowForDay_(day);
+  v4Assert_(record.target_at === expected.target_at && record.deadline_at === expected.deadline_at,
+    "WINDOW_MISMATCH");
+}
+
+function v4PrivateFolder_(name) {
+  const matches = DriveApp.getFoldersByName(name);
+  v4Assert_(matches.hasNext(), "FOLDER_NOT_FOUND");
+  const folder = matches.next();
+  v4Assert_(!matches.hasNext(), "DUPLICATE_FOLDER");
+  v4Assert_(folder.getName() === name && !folder.isTrashed(), "FOLDER_MISMATCH");
+  v4Assert_(folder.getAccess(Session.getEffectiveUser()) === DriveApp.Permission.OWNER &&
+    folder.getSharingAccess() === DriveApp.Access.PRIVATE &&
+    folder.getEditors().length === 0 && folder.getViewers().length === 0, "REVIEW_DRIVE_SHARING");
+  return folder;
+}
+
 function v4Folders_() {
-  v4Assert_(typeof BIL_MARKET_FOLDER === "string" && typeof CLOUD_PILOT_FOLDER === "string" &&
-    typeof BIL_MARKET_BOARDS !== "undefined" &&
-    JSON.stringify(BIL_MARKET_BOARDS) === JSON.stringify(["TQOB", "TQCB"]) &&
-    typeof BIL_MARKET_HANDOFF !== "undefined" && typeof bilHandoffValid_ === "function" &&
-    typeof bilMarketWriteNew_ === "function" && typeof bilMarketInspect_ === "function" &&
-    typeof bilMarketUrl_ === "function" && typeof cloudPilotCalendar_ === "function" &&
-    typeof cloudArchiveFindOne_ === "function" && typeof cloudArchiveSha256_ === "function" &&
-    typeof BIL_MARKET_MAX_BYTES === "number" && BIL_MARKET_MAX_BYTES === 4194304,
-    "KEEP_PRIVATE_V3_IN_SAME_PROJECT");
-  const health = DriveApp.getFolderById(CLOUD_PILOT_FOLDER);
-  const market = DriveApp.getFolderById(BIL_MARKET_FOLDER);
-  v4Assert_(health.getId() === CLOUD_PILOT_FOLDER && market.getId() === BIL_MARKET_FOLDER &&
-    market.getName() === "Cloud ISS Pilot", "FOLDER_MISMATCH");
-  v4Assert_(health.getSharingAccess() === DriveApp.Access.PRIVATE &&
-    market.getSharingAccess() === DriveApp.Access.PRIVATE, "REVIEW_DRIVE_SHARING");
+  const health = v4PrivateFolder_("Collector Health");
+  const market = v4PrivateFolder_("Cloud ISS Pilot");
+  v4Assert_(health.getId() && market.getId() && health.getId() !== market.getId(), "FOLDER_MISMATCH");
   return {health: health, market: market, props: PropertiesService.getScriptProperties()};
 }
 
+function v4Find_(folder, name) {
+  const files = folder.getFilesByName(name);
+  if (!files.hasNext()) return null;
+  const file = files.next();
+  v4Assert_(!files.hasNext(), "DUPLICATE_FILE");
+  return file;
+}
+
+function v4Write_(folder, name, data) {
+  const encoded = JSON.stringify(data, null, 2);
+  v4Assert_(!v4Find_(folder, name), "MARKER_EXISTS");
+  const file = folder.createFile(name, encoded, "application/json");
+  v4Assert_(file.getBlob().getDataAsString("UTF-8") === encoded, "MARKER_ERROR");
+}
+
 function v4Read_(folder, name, optional) {
-  const f = cloudArchiveFindOne_(folder, name);
+  const f = v4Find_(folder, name);
   if (!f && optional) return null;
   v4Assert_(f && f.getSize() > 0 && f.getSize() <= 65536, "MISSING_OR_INVALID_MARKER");
   const m = JSON.parse(f.getBlob().getDataAsString("UTF-8"));
@@ -93,18 +157,20 @@ function v4Read_(folder, name, optional) {
 function v4Prior_(ctx) {
   const h = ctx.health, m = ctx.market;
   const pre = v4Read_(h, "apps-script-market-preflight-v1.json");
-  const old = v4Read_(h, BIL_MARKET_SCHEDULE_MARKER);
+  const old = v4Read_(h, V4.oldSchedule);
   const start = v4Read_(m, "cloud-market-attempt-v1.json");
   const end = v4Read_(m, "cloud-market-result-v1.json");
-  const boards = JSON.stringify(BIL_MARKET_BOARDS);
+  const boards = JSON.stringify(V4.boards);
   v4Assert_(pre.schema_version === "cloud-market-preflight-v1" &&
     pre.status === "MARKET_PREFLIGHT_OK" && pre.moex_requests === 0 &&
-    pre.live_collection === false && pre.destination_id === BIL_MARKET_FOLDER &&
+    pre.live_collection === false && pre.destination_id === m.getId() &&
     JSON.stringify(pre.boards) === boards, "PREFLIGHT_MISMATCH");
   v4Assert_(old.schema_version === "cloud-market-schedule-v3" &&
     old.status === "MARKET_ONE_SHOT_INSTALLED" && old.recurring === false &&
-    Date.parse(old.target_at) === Date.parse(BIL_MARKET_TARGET) &&
-    Date.parse(old.deadline_at) === Date.parse(BIL_MARKET_DEADLINE), "OLD_SCHEDULE_MISMATCH");
+    old.moex_requests === 0 && typeof old.trigger_uid === "string" && old.trigger_uid.length > 0 &&
+    typeof old.target_at === "string", "OLD_SCHEDULE_MISMATCH");
+  v4CheckDates_(old.target_at.slice(0, 10), old);
+
   const first = end.entries && end.entries[0];
   const started = Date.parse(start.started_at), finished = Date.parse(end.finished_at);
   v4Assert_(Number.isFinite(started) && Number.isFinite(finished) &&
@@ -112,20 +178,20 @@ function v4Prior_(ctx) {
     new Date(finished).toISOString() === end.finished_at &&
     started >= Date.parse(old.target_at) && finished >= started &&
     finished < Date.parse(old.deadline_at) &&
-    cloudPilotCalendar_(new Date(started)) === "WINDOW_OPEN", "PREVIOUS_WINDOW_MISMATCH");
+    Date.parse(old.deadline_at) - started >= V4.margin, "PREVIOUS_WINDOW_MISMATCH");
   v4Assert_(start.schema_version === "cloud-market-attempt-v1" && start.status === "STARTED" &&
-    ctx.props.getProperty(BIL_MARKET_ATTEMPT_KEY) === start.started_at &&
+    ctx.props.getProperty(V4.oldAttempt) === start.started_at &&
     JSON.stringify(start.boards) === boards && end.schema_version === "cloud-market-pilot-v1" &&
     end.started_at === start.started_at &&
     end.status === "PARTIAL_OR_FAILED" && end.network_attempts === 1 &&
     Array.isArray(end.entries) && end.entries.length === 1 &&
-    first && first.board === "TQOB" && first.url === bilMarketUrl_("TQOB") &&
+    first && first.board === "TQOB" && first.url === v4Url_("TQOB") &&
     first.status === "ERROR" && first.error_type === "Exception" &&
-    !("retrieved_at" in first) && !("http_status" in first) && !("archive_id" in first),
+    Object.keys(first).length === 4,
     "PREVIOUS_RUN_REQUIRES_REVIEW");
-  v4Assert_(!ctx.props.getProperty(BIL_MARKET_TRIGGER_KEY), "PREVIOUS_TRIGGER_STILL_ARMED");
-  for (const board of BIL_MARKET_BOARDS) {
-    v4Assert_(!cloudArchiveFindOne_(m, "cloud-market-" + board + "-v1.bin.gz"),
+  v4Assert_(!ctx.props.getProperty(V4.oldTrigger), "PREVIOUS_TRIGGER_STILL_ARMED");
+  for (const board of V4.boards) {
+    v4Assert_(!v4Find_(m, "cloud-market-" + board + "-v1.bin.gz"),
       "UNEXPECTED_PREVIOUS_ARCHIVE");
   }
   v4Assert_(Date.now() >= finished + V4.minGap, "INTERVAL_NOT_ELAPSED");
@@ -133,24 +199,19 @@ function v4Prior_(ctx) {
 }
 
 function v4Targets_(ms) {
-  for (const day of cloudPilotDates_()) {
-    const target = Date.parse(day + "T10:20:00+03:00");
-    if (target >= ms + 300000) {
-      return {day: day, target_at: new Date(target).toISOString(),
-        deadline_at: new Date(day + "T18:00:00+03:00").toISOString()};
-    }
+  for (const day of v4Dates_()) {
+    const plan = v4WindowForDay_(day);
+    if (Date.parse(plan.target_at) >= ms + V4.minGap) return plan;
   }
   v4Assert_(false, "NO_REVIEWED_DATE");
 }
 
 function v4ScheduleValid_(s) {
-  const target = Date.parse(s.target_at);
-  v4Assert_(cloudPilotDates_().includes(s.day) &&
-    target === Date.parse(s.day + "T10:20:00+03:00") &&
-    Date.parse(s.deadline_at) === Date.parse(s.day + "T18:00:00+03:00") &&
-    cloudPilotCalendar_(new Date(target)) === "WINDOW_OPEN" &&
-    bilHandoffValid_(BIL_MARKET_HANDOFF, Date.now(), target) &&
-    target >= Date.parse(s.previous_finished_at) + V4.minGap, "OUTSIDE_APPROVED_HANDOFF");
+  v4CheckDates_(s.day, s);
+  const confirmed = Date.parse(s.confirmed_at);
+  v4Assert_(s.confirmation === "EXCLUSIVE_CLOUD_ONCE" && confirmed <= Date.now() &&
+    confirmed >= Date.parse(s.previous_finished_at) + V4.minGap &&
+    Date.parse(s.target_at) >= confirmed + V4.minGap, "OUTSIDE_APPROVED_HANDOFF");
 }
 
 function v4Triggers_(own) {
@@ -167,17 +228,22 @@ function v4Reservation_(board) { return "cloud-recovery-" + board + "-start-v4.j
 function v4Unused_(ctx) {
   v4Assert_(!ctx.props.getProperty(V4.attemptKey) && !ctx.props.getProperty(V4.cancelled),
     "RECOVERY_ALREADY_RESERVED");
-  for (const name of [V4.attempt, V4.result, ...BIL_MARKET_BOARDS.map(v4Path_),
-      ...BIL_MARKET_BOARDS.map(v4Reservation_)]) {
-    v4Assert_(!cloudArchiveFindOne_(ctx.market, name), "RECOVERY_FILES_ALREADY_EXIST");
+  for (const name of [V4.attempt, V4.result, ...V4.boards.map(v4Path_),
+      ...V4.boards.map(v4Reservation_)]) {
+    v4Assert_(!v4Find_(ctx.market, name), "RECOVERY_FILES_ALREADY_EXIST");
   }
+}
+
+// Keep both folder bindings in private script properties, outside the schedule file and logs.
+function v4Binding_(ctx, schedule) {
+  return JSON.stringify([ctx.health.getId(), ctx.market.getId(), schedule]);
 }
 
 function v4Plan_(ctx) {
   const saved = ctx.props.getProperty(V4.scheduleKey);
   const marker = v4Read_(ctx.health, V4.scheduled, true);
   if (!marker && !saved) return null;
-  v4Assert_(marker && saved && JSON.stringify(marker) === saved &&
+  v4Assert_(marker && saved && v4Binding_(ctx, marker) === saved &&
     marker.schema_version === "cloud-recovery-schedule-v4" && marker.recurring === false &&
     typeof marker.previous_finished_at === "string" && typeof marker.trigger_uid === "string" &&
     marker.trigger_uid.length > 0, "SCHEDULE_CONFLICT");
@@ -191,26 +257,28 @@ function v4Prepare_(install) {
   const last = v4Prior_(ctx);
   v4Unused_(ctx);
   v4Assert_(v4Triggers_(null).length === 0, "OTHER_TIMER_PRESENT");
-  cloudPilotSelfTest_();
-  for (const board of BIL_MARKET_BOARDS) {
+  for (const board of V4.boards) {
     const url = v4Url_(board);
     const preview = UrlFetchApp.getRequest(url, v4Options_());
     v4Assert_(preview.url === url && String(preview.method || "get").toLowerCase() === "get",
       "REQUEST_MISMATCH");
   }
-  const plan = v4Targets_(Date.now());
-  plan.previous_finished_at = last;
-  v4ScheduleValid_(plan);
+  const now = Date.now();
+  const plan = v4Targets_(now);
   const display = {target_msk: plan.day + " 10:20", recurring: false, previous_stage: "FETCH"};
   if (!install) return v4Report_("RECOVERY_READY", display);
+  plan.previous_finished_at = last;
+  plan.confirmation = "EXCLUSIVE_CLOUD_ONCE";
+  plan.confirmed_at = new Date(now).toISOString();
+  v4ScheduleValid_(plan);
   const trigger = ScriptApp.newTrigger(V4.handler).timeBased().at(new Date(plan.target_at)).create();
   try {
     const id = trigger.getUniqueId();
     v4Assert_(typeof id === "string" && id.length, "MISSING_TRIGGER_UID");
     const schedule = Object.assign({schema_version: "cloud-recovery-schedule-v4",
       trigger_uid: id, recurring: false}, plan);
-    bilMarketWriteNew_(ctx.health, V4.scheduled, schedule);
-    ctx.props.setProperty(V4.scheduleKey, JSON.stringify(schedule));
+    v4Write_(ctx.health, V4.scheduled, schedule);
+    ctx.props.setProperty(V4.scheduleKey, v4Binding_(ctx, schedule));
     v4Assert_(v4Plan_(ctx).trigger_uid === id, "SCHEDULE_CONFLICT");
   } catch (e) {
     // Keep an ambiguous reservation blocked even if trigger cleanup fails.
@@ -238,11 +306,9 @@ function v4Cancel_() {
 
 // The platform buffers a response before getContent. The 4 MiB test is post-download.
 function v4Url_(board) {
-  const url = bilMarketUrl_(board);
-  v4Assert_((board === "TQOB" || board === "TQCB") &&
-    url === "https://iss.moex.com/iss/engines/stock/markets/bonds/boards/" +
-      board + "/securities.json?iss.meta=off", "REQUEST_MISMATCH");
-  return url;
+  v4Assert_(V4.boards.includes(board), "REQUEST_MISMATCH");
+  return "https://iss.moex.com/iss/engines/stock/markets/bonds/boards/" +
+    board + "/securities.json?iss.meta=off";
 }
 
 function v4Options_() {
@@ -266,10 +332,6 @@ function v4Reason_(e) {
   if (/connection|socket|соединени/i.test(s)) return "CONNECTION";
   if (/invalid argument|invalid parameter|недопустимый аргумент/i.test(s)) return "INVALID_ARGUMENT";
   if (/service unavailable|service error|недоступен сервис/i.test(s)) return "SERVICE";
-  if (/duplicate pilot file/i.test(s)) return "DUPLICATE_FILE";
-  if (/^(?:Conflicting marker|Marker readback failed)$/i.test(s)) return "MARKER_ERROR";
-  if (/invalid table|duplicate board row|missing source keys|invalid response/i.test(s)) return "INVALID_TABLE";
-  if (/empty board/i.test(s)) return "EMPTY_BOARD";
   if (e && e.name === "TypeError") return "TYPE_ERROR";
   return "UNKNOWN";
 }
@@ -285,23 +347,42 @@ function v4Step_(entry, stage, fn) {
 function v4Window_(s, started) {
   const ms = Date.now();
   return ms >= Date.parse(s.target_at) && Date.parse(s.deadline_at) - ms >= V4.margin &&
-    ms >= started && ms - started < V4.margin &&
-    cloudPilotCalendar_(new Date(ms)) === "WINDOW_OPEN";
+    ms >= started && ms - started < V4.margin;
+}
+
+function v4Table_(block, board, requireBoard) {
+  v4Assert_(block && Array.isArray(block.columns) && Array.isArray(block.data) &&
+    block.columns.every(c => typeof c === "string" && c.length) &&
+    new Set(block.columns).size === block.columns.length && block.data.length <= 10000,
+    "INVALID_TABLE");
+  const sec = block.columns.indexOf("SECID");
+  const bid = block.columns.indexOf("BOARDID");
+  v4Assert_(sec >= 0 && (!requireBoard || bid >= 0), "INVALID_TABLE");
+  const keys = new Set();
+  for (const row of block.data) {
+    v4Assert_(Array.isArray(row) && row.length === block.columns.length &&
+      typeof row[sec] === "string" && row[sec] && row[sec].trim() === row[sec] &&
+      (bid < 0 || row[bid] === board) && !keys.has(row[sec]), "INVALID_TABLE");
+    keys.add(row[sec]);
+  }
+  return keys;
 }
 
 function v4Inspect_(data, board) {
-  const report = bilMarketInspect_(data, board);
-  const marketKeys = new Set(data.marketdata.data.map(row =>
-    row[data.marketdata.columns.indexOf("SECID")]));
-  for (const part of [data.securities, data.marketdata, data.marketdata_yields]) {
-    if (!part) continue;
-    const idx = part.columns.indexOf("SECID");
-    v4Assert_(part.data.every(row => row[idx].trim() === row[idx] && marketKeys.has(row[idx])),
-      "KEY_MISMATCH");
-  }
-  if (Object.prototype.hasOwnProperty.call(data, "marketdata_yields")) {
-    v4Assert_(data.marketdata_yields && Array.isArray(data.marketdata_yields.data), "INVALID_TABLE");
-  }
+  v4Assert_(V4.boards.includes(board) && data && typeof data === "object", "INVALID_TABLE");
+  const ref = v4Table_(data.securities, board, true);
+  const market = v4Table_(data.marketdata, board, true);
+  v4Assert_(ref.size && market.size, "EMPTY_BOARD");
+  const yields = Object.prototype.hasOwnProperty.call(data, "marketdata_yields") ?
+    v4Table_(data.marketdata_yields, board, false) : new Set();
+  const report = {
+    reference_rows: ref.size, market_rows: market.size, yield_rows: yields.size,
+    missing_market: [...ref].filter(k => !market.has(k)).length,
+    missing_reference: [...market].filter(k => !ref.has(k)).length,
+    orphan_yields: [...yields].filter(k => !ref.has(k)).length,
+    cursor_blocks: Object.keys(data).filter(k => k.endsWith(".cursor")),
+    coverage: "UNKNOWN", quote_freshness: "UNKNOWN", executable_price: false
+  };
   v4Assert_(!report.missing_market && !report.missing_reference && !report.orphan_yields, "KEY_MISMATCH");
   for (const key of report.cursor_blocks) {
     const table = data[key.slice(0, -7)], cursor = data[key];
@@ -321,18 +402,23 @@ function v4Inspect_(data, board) {
   return report;
 }
 
+function v4Sha256_(blob) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, blob.getBytes())
+    .map(b => (b & 255).toString(16).padStart(2, "0")).join("");
+}
+
 function v4Archive_(ctx, entry, bytes) {
   const name = v4Path_(entry.board);
   const packed = v4Step_(entry, "GZIP", () => {
     const raw = Utilities.newBlob(bytes, "application/octet-stream", entry.board + ".bin");
-    entry.raw_sha256 = cloudArchiveSha256_(raw);
+    entry.raw_sha256 = v4Sha256_(raw);
     const compressed = Utilities.gzip(raw, name);
-    entry.gzip_sha256 = cloudArchiveSha256_(compressed);
+    entry.gzip_sha256 = v4Sha256_(compressed);
     entry.gzip_bytes = compressed.getBytes().length;
     return compressed;
   });
   const file = v4Step_(entry, "DRIVE_WRITE", () => {
-    v4Assert_(!cloudArchiveFindOne_(ctx.market, name), "ARCHIVE_EXISTS");
+    v4Assert_(!v4Find_(ctx.market, name), "ARCHIVE_EXISTS");
     return ctx.market.createFile(packed);
   });
   entry.archive_name = name;
@@ -342,14 +428,14 @@ function v4Archive_(ctx, entry, bytes) {
 function v4Decode_(entry, file) {
   v4Assert_(entry.archive_name === v4Path_(entry.board) && file &&
     file.getName() === entry.archive_name && file.getSize() === entry.gzip_bytes &&
-    entry.gzip_bytes > 0 && entry.gzip_bytes <= BIL_MARKET_MAX_BYTES + 65536 &&
-    entry.raw_bytes > 0 && entry.raw_bytes <= BIL_MARKET_MAX_BYTES, "ARCHIVE_SIZE");
+    entry.gzip_bytes > 0 && entry.gzip_bytes <= V4.maxBytes + 65536 &&
+    entry.raw_bytes > 0 && entry.raw_bytes <= V4.maxBytes, "ARCHIVE_SIZE");
   const saved = file.getBlob();
-  v4Assert_(cloudArchiveSha256_(saved) === entry.gzip_sha256, "GZIP_MISMATCH");
+  v4Assert_(v4Sha256_(saved) === entry.gzip_sha256, "GZIP_MISMATCH");
   saved.setContentType("application/x-gzip");
   const decoded = Utilities.ungzip(saved);
   v4Assert_(decoded.getBytes().length === entry.raw_bytes &&
-    cloudArchiveSha256_(decoded) === entry.raw_sha256, "RAW_MISMATCH");
+    v4Sha256_(decoded) === entry.raw_sha256, "RAW_MISMATCH");
   return decoded;
 }
 
@@ -361,7 +447,7 @@ function v4Board_(ctx, s, result, board) {
     const started = Date.parse(result.started_at);
     v4Step_(entry, "RESERVE", () => {
       v4Assert_(v4Window_(s, started), "WINDOW_CLOSED");
-      bilMarketWriteNew_(ctx.market, v4Reservation_(board), {
+      v4Write_(ctx.market, v4Reservation_(board), {
         schema_version:"cloud-recovery-reservation-v4", board:board, status:"STARTED",
         source:url, started_at:result.started_at, reserved_at:new Date().toISOString()
       });
@@ -384,7 +470,7 @@ function v4Board_(ctx, s, result, board) {
       const body = response.getContent();
       entry.raw_bytes = body.length;
       v4Assert_(body.length > 0, "EMPTY_BODY");
-      v4Assert_(body.length <= BIL_MARKET_MAX_BYTES, "BODY_LIMIT");
+      v4Assert_(body.length <= V4.maxBytes, "BODY_LIMIT");
       return body;
     });
     // Preserve the exact successful body before decoding. No error page becomes a quote.
@@ -415,14 +501,14 @@ function runCloudRecovery(e) {
     const started = new Date(begin).toISOString();
     // Never clear either reservation by age. A crash requires manual reconciliation.
     ctx.props.setProperty(V4.attemptKey, started);
-    bilMarketWriteNew_(ctx.market, V4.attempt, {
+    v4Write_(ctx.market, V4.attempt, {
       schema_version:"cloud-recovery-attempt-v4", status:"STARTED",
-      target_at:s.target_at, started_at:started, boards:BIL_MARKET_BOARDS
+      target_at:s.target_at, started_at:started, boards:V4.boards
     });
     const result = {schema_version:"cloud-recovery-result-v4", status:"PARTIAL_OR_FAILED",
       started_at:started, target_at:s.target_at, network_attempts:0, entries:[],
       coverage:"UNKNOWN", quote_freshness:"UNKNOWN", executable_price:false};
-    for (const board of BIL_MARKET_BOARDS) {
+    for (const board of V4.boards) {
       if (result.network_attempts) Utilities.sleep(1000);
       if (!v4Board_(ctx, s, result, board)) break;
     }
@@ -436,7 +522,7 @@ function runCloudRecovery(e) {
     }
     result.finished_at = new Date().toISOString();
     try {
-      bilMarketWriteNew_(ctx.market, V4.result, result);
+      v4Write_(ctx.market, V4.result, result);
     } catch (error) {
       console.error(JSON.stringify({stage:"RESULT_WRITE", failure:v4Reason_(error)}));
       v4Assert_(false, "RESULT_WRITE_FAILED");
@@ -458,7 +544,7 @@ function v4Summary_(result) {
       "EMPTY_BODY", "BODY_LIMIT", "ARCHIVE_EXISTS", "ARCHIVE_SIZE", "GZIP_MISMATCH",
       "RAW_MISMATCH", "INVALID_TABLE", "KEY_MISMATCH", "BAD_CURSOR", "PARTIAL_CURSOR",
       "QUOTA", "TIMEOUT", "TLS", "DNS", "ADDRESS_UNAVAILABLE", "PERMISSION", "CONNECTION",
-      "INVALID_ARGUMENT", "SERVICE", "DUPLICATE_FILE", "MARKER_ERROR", "EMPTY_BOARD",
+      "INVALID_ARGUMENT", "SERVICE", "DUPLICATE_FILE", "MARKER_ERROR", "MARKER_EXISTS", "EMPTY_BOARD",
       "INVALID_JSON", "TYPE_ERROR", "UNKNOWN"];
     return typeof value === "string" && (known.includes(value) ||
       /^(REPORTED_)?HTTP_[1-5][0-9]{2}$/.test(value)) ? value : "UNKNOWN";
@@ -469,7 +555,7 @@ function v4Summary_(result) {
   return {status:result.status, network_attempts:count(result.network_attempts),
     failure:safeFailure(result.failure), quote_freshness:"UNKNOWN",
     entries:result.entries.map(r => ({
-      board:BIL_MARKET_BOARDS.includes(r.board) ? r.board : null,
+      board:V4.boards.includes(r.board) ? r.board : null,
       stage:stages.includes(r.stage) ? r.stage : "UNKNOWN", http_status:count(r.http_status),
       failure:safeFailure(r.failure), market_rows:r.inspection ? count(r.inspection.market_rows) : null,
       low_populated:r.inspection ? count(r.inspection.low_populated) : null
@@ -508,16 +594,16 @@ function v4Status_(ctx) {
       Date.parse(result.finished_at) < Date.parse(s.deadline_at), "BAD_PAIR");
     let previous = Date.parse(started);
     result.entries.forEach((entry, i) => {
-      const board = BIL_MARKET_BOARDS[i];
+      const board = V4.boards[i];
       const retrieved = Date.parse(entry.retrieved_at);
       const reserve = v4Read_(ctx.market, v4Reservation_(board));
       v4Assert_(reserve.started_at === started && reserve.board === board &&
-        reserve.source === bilMarketUrl_(board) && entry.status === "OBSERVED_DIAGNOSTIC" &&
+        reserve.source === v4Url_(board) && entry.status === "OBSERVED_DIAGNOSTIC" &&
         entry.http_status === 200 && entry.board === board && entry.stage === "VERIFIED" &&
         retrieved >= previous && retrieved <= Date.parse(result.finished_at) &&
         (!i || retrieved - previous <= V4.margin), "BAD_PAIR");
       previous = retrieved;
-      const decoded = v4Decode_(entry, cloudArchiveFindOne_(ctx.market, v4Path_(board)));
+      const decoded = v4Decode_(entry, v4Find_(ctx.market, v4Path_(board)));
       const check = v4Inspect_(JSON.parse(decoded.getDataAsString("UTF-8")), board);
       v4Assert_(JSON.stringify(check) === JSON.stringify(entry.inspection), "ARCHIVE_CHANGED");
     });
